@@ -25,8 +25,8 @@ ROTATION_UP = 1
 ROTATION_LEFT = 2
 ROTATION_RIGHT = 3
 
-GRID_W = 4
-GRID_H = 2
+GRID_W = 6
+GRID_H = 6
 
 class Block:
     def __init__(self):
@@ -73,6 +73,19 @@ liquids_in:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range
 liquids_out:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
 
 test: List[List[List[int]]] = [[[0 for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+
+ROTATION_TO_ARROW = {
+    ROTATION_DOWN: "v",
+    ROTATION_UP: "^",
+    ROTATION_LEFT: "<",
+    ROTATION_RIGHT: ">",
+}
+
+BLOCK_ID_TO_ASCII = {
+    BLOCK_ID_graph_press: "GP",
+    BLOCK_ID_item_source: "IS",
+    BLOCK_ID_item_void: "IV",
+}
 
 def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_print_map: List[List[Block]], items_in: List[List[List[Out_going_edge]]], items_out: List[List[List[Out_going_edge]]]):
     b = Block()
@@ -167,7 +180,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                             connection_map_out_item[item_id][y][x+2].add_destination(y, x+1, amount, ROTATION_RIGHT, 2)
                             connection_map_out_item[item_id][y-1][x+2].add_destination(y-1, x+1, amount, ROTATION_RIGHT, 2)
 
-                        if y < GRID_H: # going out to top
+                        if y < GRID_H - 1: # going out to top
                             connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
                             connection_map_out_item[item_id][y+1][x+1].add_destination(y, x+1, amount, ROTATION_UP, 2)
 
@@ -185,7 +198,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                 connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
             if x < GRID_W - 1: # going ot to right
                 connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
-            if y < GRID_H: # going out to top
+            if y < GRID_H - 1: # going out to top
                 connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
             
 
@@ -204,8 +217,54 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                 connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount, ROTATION_UP, 2)
             if x < GRID_W - 1: # going from right
                 connection_map_in_item[item_id][y][x].add_destination(y, x+1, amount, ROTATION_LEFT, 2)
-            if y < GRID_H: # going from top
+            if y < GRID_H - 1: # going from top
                 connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
+
+
+def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
+    footprint_ascii: List[List[str]] = [[".." for _ in range(GRID_W)] for _ in range(GRID_H)]
+
+    for y, row in enumerate(foot_print_map):
+        for x, block in enumerate(row):
+            if block.block_ID == -1:
+                continue
+
+            footprint_ascii[y][x] = BLOCK_ID_TO_ASCII.get(block.block_ID, "..")
+
+            if block.size == 2:
+                for dy in (0, -1):
+                    for dx in (0, 1):
+                        ny = y + dy
+                        nx = x + dx
+                        if 0 <= ny < GRID_H and 0 <= nx < GRID_W and (ny != y or nx != x):
+                            footprint_ascii[ny][nx] = "##"
+
+    rows: List[str] = []
+    border = "+" + "+".join(["----"] * GRID_W) + "+"
+    for row in reversed(footprint_ascii):
+        rows.append(border)
+        rows.append("|" + "|".join(f"{cell:^4}" for cell in row) + "|")
+    rows.append(border)
+    return "\n".join(rows)
+
+
+def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
+    lines: List[str] = []
+    for item_id, item_grid in enumerate(connection_map):
+        item_lines: List[str] = []
+        for y, row in enumerate(item_grid):
+            for x, edge in enumerate(row):
+                if not edge.destinations:
+                    continue
+                destinations = ", ".join(
+                    f"({dy},{dx}) {ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g}"
+                    for (dy, dx), (flow, flow_rotation, _strength) in sorted(edge.destinations.items())
+                )
+                item_lines.append(f"  ({y},{x}) -> {destinations}")
+        if item_lines:
+            lines.append(f"item {item_id}:")
+            lines.extend(item_lines)
+    return "\n".join(lines) if lines else "(no flow)"
 
 
 
@@ -222,4 +281,7 @@ place_block(1,0, BLOCK_ID_item_source, ROTATION_DOWN, 6, foot_print_map, items_i
 
 place_block(1,3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
 
-print(foot_print_map)
+print("Footprint:")
+print(ascii_footprint(foot_print_map))
+print("Flow:")
+print(ascii_flow(items_out))
