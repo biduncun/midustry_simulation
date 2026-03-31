@@ -583,9 +583,18 @@ def setup_default_demo() -> None:
     place_block(0, 3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
 
 
-def load_test_case(path: str) -> dict:
+def load_test_case(path: str) -> dict | list[dict]:
     with open(path, "r", encoding="utf-8") as test_case_file:
         return json.load(test_case_file)
+
+
+def load_test_cases(path: str) -> list[dict]:
+    loaded = load_test_case(path)
+    if isinstance(loaded, list):
+        return loaded
+    if isinstance(loaded, dict) and isinstance(loaded.get("test_cases"), list):
+        return loaded["test_cases"]
+    return [loaded]
 
 
 def apply_test_case(test_case: dict) -> None:
