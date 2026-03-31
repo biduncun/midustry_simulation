@@ -8,7 +8,36 @@
   "expected_flow": [
     { "item_id": 4, "from": [0, 1], "to": [0, 2], "flow": 0.166666667, "rotation": 3, "strength": 2 },
     { "item_id": 4, "from": [0, 2], "to": [0, 3], "flow": 0.166666667, "rotation": 3, "strength": 2 }
+  ],
+  
+  "placements": [
+    { "y": 1, "x": 1, "block_id": 1, "rotation": 0, "config": 0 },
+    { "y": 3, "x": 2, "block_id": 1, "rotation": 0, "config": 0 },
+    { "y": 2, "x": 1, "block_id": 129, "rotation": 0, "config": 6 },
+    { "y": 1, "x": 3, "block_id": 130, "rotation": 0, "config": 0 },
+    { "y": 0, "x": 3, "block_id": 130, "rotation": 0, "config": 0 }
+  ],
+  "expected_flow": [
+    { "item_id": 4, "from": [0, 1], "to": [0, 2], "flow": 0.166666667, "rotation": 3, "strength": 2 },
+    { "item_id": 4, "from": [0, 2], "to": [0, 3], "flow": 0.166666667, "rotation": 3, "strength": 2 },
+    { "item_id": 4, "from": [2, 3], "to": [1, 3], "flow": 0.333333333, "rotation": 0, "strength": 2 }
+  ],
+  
+  "placements": [
+    { "y": 1, "x": 1, "block_id": 1, "rotation": 0, "config": 0 },
+    { "y": 3, "x": 2, "block_id": 1, "rotation": 0, "config": 0 },
+    { "y": 2, "x": 1, "block_id": 129, "rotation": 0, "config": 6 },
+    { "y": 1, "x": 3, "block_id": 130, "rotation": 0, "config": 0 },
+    { "y": 0, "x": 3, "block_id": 130, "rotation": 0, "config": 0 },
+    { "y": 2, "x": 4, "block_id": 130, "rotation": 0, "config": 0 },
+    { "y": 3, "x": 4, "block_id": 130, "rotation": 0, "config": 0 }
+  ],
+  "expected_flow": [
+    { "item_id": 4, "from": [0, 1], "to": [0, 2], "flow": 0.166666667, "rotation": 3, "strength": 2 },
+    { "item_id": 4, "from": [0, 2], "to": [0, 3], "flow": 0.166666667, "rotation": 3, "strength": 2 },
+    { "item_id": 4, "from": [2, 3], "to": [1, 3], "flow": 0.111111111, "rotation": 0, "strength": 2 }
   ]
-}
 
+  
+}
 

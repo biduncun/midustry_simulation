@@ -306,6 +306,16 @@ def block_nodes(block: Block) -> List[int]:
     return [node_id(y, x)]
 
 
+def size2_block_cycle_nodes(block: Block) -> List[int]:
+    y, x = block.position
+    return [
+        node_id(y, x),
+        node_id(y - 1, x),
+        node_id(y - 1, x + 1),
+        node_id(y, x + 1),
+    ]
+
+
 def build_capacity_graph_for_item(item_id: int):
     capacity = defaultdict(lambda: defaultdict(float))
     metadata: dict[tuple[int, int], tuple[int, int]] = {}
@@ -327,6 +337,41 @@ def build_capacity_graph_for_item(item_id: int):
                     metadata[(source_from_neighbor, source)] = (rotation, strength)
 
     return capacity, metadata
+
+
+def capacity_components(capacity) -> List[set[int]]:
+    adjacency: dict[int, set[int]] = defaultdict(set)
+
+    for u, edges in capacity.items():
+        if u >= GRID_H * GRID_W:
+            continue
+        for v, edge_flow in edges.items():
+            if edge_flow <= 1e-12 or v >= GRID_H * GRID_W:
+                continue
+            adjacency[u].add(v)
+            adjacency[v].add(u)
+
+    components: List[set[int]] = []
+    seen: set[int] = set()
+
+    for start in adjacency:
+        if start in seen:
+            continue
+        queue = deque([start])
+        seen.add(start)
+        component: set[int] = set()
+
+        while queue:
+            node = queue.popleft()
+            component.add(node)
+            for neighbor in adjacency[node]:
+                if neighbor not in seen:
+                    seen.add(neighbor)
+                    queue.append(neighbor)
+
+        components.append(component)
+
+    return components
 
 
 def edmonds_karp_maxflow(capacity, source: int, sink: int):
@@ -403,6 +448,37 @@ def write_actual_flow(item_id: int, capacity, residual, metadata, actual_flow: L
             actual_flow[item_id][y][x].add_destination(ny, nx, used_flow, rotation, strength)
 
 
+def run_component_maxflow(capacity, metadata, source_supplies: dict[int, float], sink_nodes: set[int], item_id: int, actual_flow: List[List[List[Out_going_edge]]]) -> dict[int, float]:
+    delivered_to_sinks: dict[int, float] = defaultdict(float)
+    super_source = GRID_H * GRID_W
+    super_sink = super_source + 1
+
+    for component in capacity_components(capacity):
+        component_sources = {node: supply for node, supply in source_supplies.items() if supply > 1e-12 and node in component}
+        component_sinks = {node for node in sink_nodes if node in component}
+        if not component_sources or not component_sinks:
+            continue
+
+        component_capacity = defaultdict(lambda: defaultdict(float))
+        for u in component:
+            for v, edge_flow in capacity[u].items():
+                if v in component and edge_flow > 1e-12:
+                    component_capacity[u][v] += edge_flow
+
+        for node, supply in component_sources.items():
+            component_capacity[super_source][node] += supply
+        for node in component_sinks:
+            component_capacity[node][super_sink] += 1e9
+
+        _, component_residual = edmonds_karp_maxflow(component_capacity, super_source, super_sink)
+        write_actual_flow(item_id, component_capacity, component_residual, metadata, actual_flow)
+
+        for node in component_sinks:
+            delivered_to_sinks[node] += component_capacity[node][super_sink] - component_residual[node][super_sink]
+
+    return delivered_to_sinks
+
+
 def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     actual_flow: List[List[List[Out_going_edge]]] = create_empty_flow_map()
 
@@ -410,12 +486,9 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     press_positions = find_all_blocks(BLOCK_ID_graph_press)
     void_positions = find_all_blocks(BLOCK_ID_item_void)
 
-    source_node = node_id(source_y, source_x)
     press_blocks = [foot_print_map[press_y][press_x] for press_y, press_x in press_positions]
     press_node_groups = [block_nodes(press_block) for press_block in press_blocks]
     void_nodes = [node_id(void_y, void_x) for void_y, void_x in void_positions]
-    super_source = GRID_H * GRID_W
-    super_sink = super_source + 1
 
     coal_supply = 0.0
     for output_item_id, amount in foot_print_map[source_y][source_x].outputs:
@@ -424,16 +497,45 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
             break
 
     coal_capacity, coal_metadata = build_capacity_graph_for_item(ITEM_ID_coal)
-    coal_capacity[super_source][source_node] += coal_supply
-    for press_nodes in press_node_groups:
-        for press_node in press_nodes:
-            coal_capacity[press_node][super_sink] += 1e9
-    _, coal_residual = edmonds_karp_maxflow(coal_capacity, super_source, super_sink)
-    write_actual_flow(ITEM_ID_coal, coal_capacity, coal_residual, coal_metadata, actual_flow)
+    coal_to_press_by_node = run_component_maxflow(
+        coal_capacity,
+        coal_metadata,
+        {node_id(source_y, source_x): coal_supply},
+        {press_node for press_nodes in press_node_groups for press_node in press_nodes},
+        ITEM_ID_coal,
+        actual_flow,
+    )
 
     graphite_capacity, graphite_metadata = build_capacity_graph_for_item(ITEM_ID_graphite)
+    press_sink_exit_nodes: dict[tuple[int, int], List[int]] = {}
+    for press_block in press_blocks:
+        sink_exit_edges: List[tuple[int, int]] = []
+        for press_node in block_nodes(press_block):
+            for neighbor in graphite_capacity[press_node]:
+                if neighbor in void_nodes:
+                    sink_exit_edges.append((press_node, neighbor))
+
+        press_sink_exit_nodes[press_block.position] = [press_node for press_node, _ in sink_exit_edges]
+
+        if not sink_exit_edges:
+            continue
+
+        graphite_output = 0.0
+        for output_item_id, amount in press_block.outputs:
+            if output_item_id == ITEM_ID_graphite:
+                graphite_output = float(amount)
+                break
+
+        if graphite_output <= 1e-12:
+            continue
+
+        exit_capacity = graphite_output / len(sink_exit_edges)
+        for press_node, sink_node in sink_exit_edges:
+            graphite_capacity[press_node][sink_node] = exit_capacity
+
+    graphite_sources: dict[int, float] = {}
     for press_block, press_nodes in zip(press_blocks, press_node_groups):
-        coal_to_press = 0.0
+        coal_to_press = sum(coal_to_press_by_node.get(press_node, 0.0) for press_node in press_nodes)
         coal_required = 0.0
         graphite_output = 0.0
 
@@ -447,14 +549,27 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                 graphite_output = float(amount)
                 break
 
-        for press_node in press_nodes:
-            coal_to_press += coal_capacity[press_node][super_sink] - coal_residual[press_node][super_sink]
         if coal_to_press > 1e-12 and coal_required > 1e-12 and graphite_output > 1e-12:
-            graphite_capacity[super_source][press_nodes[0]] += graphite_output * min(1.0, coal_to_press / coal_required)
-    for void_node in void_nodes:
-        graphite_capacity[void_node][super_sink] += 1e9
-    _, graphite_residual = edmonds_karp_maxflow(graphite_capacity, super_source, super_sink)
-    write_actual_flow(ITEM_ID_graphite, graphite_capacity, graphite_residual, graphite_metadata, actual_flow)
+            produced_graphite = min(graphite_output, coal_to_press)
+            sink_exit_nodes = press_sink_exit_nodes.get(press_block.position, [])
+
+            if press_block.size == 2 and len(sink_exit_nodes) > 1:
+                cycle_nodes = size2_block_cycle_nodes(press_block)
+                cycle_index = {node: index for index, node in enumerate(cycle_nodes)}
+                share = produced_graphite / len(sink_exit_nodes)
+                for exit_node in sink_exit_nodes:
+                    predecessor = cycle_nodes[(cycle_index[exit_node] - 1) % len(cycle_nodes)]
+                    graphite_sources[predecessor] = graphite_sources.get(predecessor, 0.0) + share
+            else:
+                graphite_sources[press_nodes[0]] = graphite_sources.get(press_nodes[0], 0.0) + produced_graphite
+    run_component_maxflow(
+        graphite_capacity,
+        graphite_metadata,
+        graphite_sources,
+        set(void_nodes),
+        ITEM_ID_graphite,
+        actual_flow,
+    )
 
     return actual_flow
 
