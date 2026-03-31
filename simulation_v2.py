@@ -1,3 +1,4 @@
+from collections import defaultdict, deque
 from typing import List
 
 #item ID:   
@@ -193,7 +194,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             
             
             if x > 0: # going from left
-                connection_map_out_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
+                connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
             if y >= 1: # going out to bottom
                 connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
             if x < GRID_W - 1: # going ot to right
@@ -267,6 +268,137 @@ def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
     return "\n".join(lines) if lines else "(no flow)"
 
 
+def node_id(y: int, x: int) -> int:
+    return y * GRID_W + x
+
+
+def pos_from_node_id(node: int) -> tuple[int, int]:
+    return (node // GRID_W, node % GRID_W)
+
+
+def build_capacity_graph_for_item(item_id: int):
+    capacity = defaultdict(lambda: defaultdict(float))
+    metadata: dict[tuple[int, int], tuple[int, int]] = {}
+
+    for y in range(GRID_H):
+        for x in range(GRID_W):
+            source = node_id(y, x)
+
+            for (ny, nx), (edge_flow, rotation, strength) in items_out[item_id][y][x].destinations.items():
+                if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                    destination = node_id(ny, nx)
+                    capacity[source][destination] += float(edge_flow)
+                    metadata[(source, destination)] = (rotation, strength)
+
+            for (ny, nx), (edge_flow, rotation, strength) in items_in[item_id][y][x].destinations.items():
+                if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                    source_from_neighbor = node_id(ny, nx)
+                    capacity[source_from_neighbor][source] += float(edge_flow)
+                    metadata[(source_from_neighbor, source)] = (rotation, strength)
+
+    return capacity, metadata
+
+
+def edmonds_karp_maxflow(capacity, source: int, sink: int):
+    residual = defaultdict(lambda: defaultdict(float))
+    for u, edges in capacity.items():
+        for v, edge_flow in edges.items():
+            residual[u][v] += edge_flow
+            residual[v]
+
+    total_flow = 0.0
+    while True:
+        parent = {source: -1}
+        queue = deque([source])
+
+        while queue and sink not in parent:
+            u = queue.popleft()
+            for v, remaining in residual[u].items():
+                if v not in parent and remaining > 1e-12:
+                    parent[v] = u
+                    queue.append(v)
+
+        if sink not in parent:
+            return total_flow, residual
+
+        bottleneck = float("inf")
+        v = sink
+        while v != source:
+            u = parent[v]
+            bottleneck = min(bottleneck, residual[u][v])
+            v = u
+
+        v = sink
+        while v != source:
+            u = parent[v]
+            residual[u][v] -= bottleneck
+            residual[v][u] += bottleneck
+            v = u
+
+        total_flow += bottleneck
+
+
+def find_first_block(block_id: int) -> tuple[int, int]:
+    for y in range(GRID_H):
+        for x in range(GRID_W):
+            if foot_print_map[y][x].block_ID == block_id:
+                return (y, x)
+    raise ValueError(f"Block {block_id} not found")
+
+
+def write_actual_flow(item_id: int, capacity, residual, metadata, actual_flow: List[List[List[Out_going_edge]]]):
+    for u, edges in capacity.items():
+        for v, edge_capacity in edges.items():
+            if u >= GRID_H * GRID_W or v >= GRID_H * GRID_W:
+                continue
+
+            used_flow = edge_capacity - residual[u][v]
+            if used_flow <= 1e-12:
+                continue
+
+            y, x = pos_from_node_id(u)
+            ny, nx = pos_from_node_id(v)
+            rotation, strength = metadata[(u, v)]
+            actual_flow[item_id][y][x].add_destination(ny, nx, used_flow, rotation, strength)
+
+
+def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
+    actual_flow: List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+
+    source_y, source_x = find_first_block(BLOCK_ID_item_source)
+    press_y, press_x = find_first_block(BLOCK_ID_graph_press)
+    void_y, void_x = find_first_block(BLOCK_ID_item_void)
+
+    source_node = node_id(source_y, source_x)
+    press_node = node_id(press_y, press_x)
+    void_node = node_id(void_y, void_x)
+    super_source = GRID_H * GRID_W
+    super_sink = super_source + 1
+
+    coal_supply = 0.0
+    for output_item_id, amount in foot_print_map[source_y][source_x].outputs:
+        if output_item_id == ITEM_ID_coal:
+            coal_supply = float(amount)
+            break
+
+    coal_capacity, coal_metadata = build_capacity_graph_for_item(ITEM_ID_coal)
+    coal_capacity[super_source][source_node] += coal_supply
+    coal_capacity[press_node][super_sink] += 1e9
+    coal_to_press, coal_residual = edmonds_karp_maxflow(coal_capacity, super_source, super_sink)
+    write_actual_flow(ITEM_ID_coal, coal_capacity, coal_residual, coal_metadata, actual_flow)
+
+    graphite_capacity, graphite_metadata = build_capacity_graph_for_item(ITEM_ID_graphite)
+    graphite_capacity[super_source][press_node] += 0.5 * coal_to_press
+    graphite_capacity[void_node][super_sink] += 1e9
+    _, graphite_residual = edmonds_karp_maxflow(graphite_capacity, super_source, super_sink)
+    write_actual_flow(ITEM_ID_graphite, graphite_capacity, graphite_residual, graphite_metadata, actual_flow)
+
+    return actual_flow
+
+
+flow: List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+
+
 
 
 
@@ -277,11 +409,15 @@ def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
 
 place_block(1,1, BLOCK_ID_graph_press, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
 
-place_block(1,0, BLOCK_ID_item_source, ROTATION_DOWN, 6, foot_print_map, items_in, items_out)
+place_block(3,2, BLOCK_ID_graph_press, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
+
+place_block(2,1, BLOCK_ID_item_source, ROTATION_DOWN, 6, foot_print_map, items_in, items_out)
 
 place_block(1,3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
+
+flow = compute_actual_flow()
 
 print("Footprint:")
 print(ascii_footprint(foot_print_map))
 print("Flow:")
-print(ascii_flow(items_out))
+print(ascii_flow(flow))
