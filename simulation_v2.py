@@ -25,7 +25,7 @@ ROTATION_UP = 1
 ROTATION_LEFT = 2
 ROTATION_RIGHT = 3
 
-GRID_W = 2
+GRID_W = 4
 GRID_H = 2
 
 class Block:
@@ -53,10 +53,10 @@ foot_print_map:List[List[Block]] =  [[Block() for _ in range(GRID_W)] for _ in r
 class Out_going_edge:
     def __init__(self):
         # where the edge goes to, the amount of items that can be sent, and the strength of connection
-        self.destinations: dict[tuple[int, int], tuple[float, int]] = {}
+        self.destinations: dict[tuple[int, int], tuple[float, int ,int]] = {}
 
-    def add_destination(self, x: int, y: int, flow: float, conncection_streght: int):
-        self.destinations[(x, y)] = (flow, conncection_streght)
+    def add_destination(self, x: int, y: int, flow: float,flow_rotation: int, conncection_streght: int):
+        self.destinations[(x, y)] = (flow, flow_rotation, conncection_streght)
 
 
 
@@ -117,75 +117,98 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             if b.size == 2:
                 #item go in circle to support unloader latter
                 if b.position[0] > 0 and b.position[0] < GRID_H and b.position[1] >= 0 and b.position[1] < GRID_W-1:
-                    connection_map_in_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]-1, b.position[1], amount, 2)
-                    connection_map_in_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]-1, b.position[1]+1, amount, 2)
-                    connection_map_in_item[item_id][b.position[0]-1][b.position[1]+1].add_destination(b.position[0], b.position[1]+1, amount, 2)
-                    connection_map_in_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0], b.position[1], amount, 2)
-                    
-                    if b.position[1] > 0:
-                        connection_map_in_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0], b.position[1]-1, amount, 2)
-                        connection_map_in_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]-1, b.position[1]-1, amount, 2)
+                    y = b.position[0]
+                    x = b.position[1]
+                    connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount,ROTATION_DOWN, 2)
+                    connection_map_in_item[item_id][y-1][x].add_destination(y-1, x+1, amount,ROTATION_RIGHT, 2)
+                    connection_map_in_item[item_id][y-1][x+1].add_destination(y, x+1, amount,ROTATION_UP, 2)
+                    connection_map_in_item[item_id][y][x+1].add_destination(y, x, amount,ROTATION_LEFT, 2)
 
-                    if b.position[0] >= 2:
-                        connection_map_in_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]-2, b.position[1], amount, 2)
-                        connection_map_in_item[item_id][b.position[0]-1][b.position[1]+1].add_destination(b.position[0]-2, b.position[1]+1, amount, 2)
-
-                    if b.position[1] < GRID_W - 2:
-                        connection_map_in_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0], b.position[1]+2, amount, 2)
-                        connection_map_in_item[item_id][b.position[0]-1][b.position[1]+1].add_destination(b.position[0]-1, b.position[1]+2, amount, 2)
-
-                    if b.position[0] < GRID_H-1:
-                        connection_map_in_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]+1, b.position[1], amount, 2)
-                        connection_map_in_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0]+1, b.position[1]+1, amount, 2)                    
-
+                    if b.position[1] > 0: # coimg from left
+                        connection_map_in_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
+                        connection_map_in_item[item_id][y-1][x].add_destination(y-1, x-1, amount, ROTATION_RIGHT, 2)
+    
+                    if b.position[0] >= 2: # coming from bottom
+                        connection_map_in_item[item_id][y-1][x].add_destination(y-2, x, amount, ROTATION_UP, 2)
+                        connection_map_in_item[item_id][y-1][x+1].add_destination(y-2, x-1, amount, ROTATION_UP, 2)
+                        
+ 
+                    if b.position[1] < GRID_W - 2: # comming from right
+                        connection_map_in_item[item_id][y][x+1].add_destination(y, x+2, amount, ROTATION_LEFT, 2)
+                        connection_map_in_item[item_id][y-1][x+1].add_destination(y-1, x+2, amount, ROTATION_LEFT, 2)
+ 
+                    if b.position[0] < GRID_H-1: # coming from top
+                        connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
+                        connection_map_in_item[item_id][y][x+1].add_destination(y+1, x+1, amount, ROTATION_DOWN, 2)
+ 
             for output in b.outputs:
                 item_id, amount = output
 
                 if b.size == 2:
                     if b.position[0] > 0 and b.position[0] < GRID_H and b.position[1] >= 0 and b.position[1] < GRID_W-1:
-                        connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]+1, b.position[1], amount, 2)
-                        connection_map_out_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]+1, b.position[1]+1, amount, 2)
-                        connection_map_out_item[item_id][b.position[0]-1][b.position[1]+1].add_destination(b.position[0], b.position[1]+1, amount, 2)
-                        connection_map_out_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0], b.position[1], amount, 2)
+                        y = b.position[0]
+                        x = b.position[1]
+                        connection_map_out_item[item_id][y][x].add_destination(y-1, x, amount,ROTATION_DOWN, 2)
+                        connection_map_out_item[item_id][y-1][x].add_destination(y-1, x+1, amount,ROTATION_RIGHT, 2)
+                        connection_map_out_item[item_id][y-1][x+1].add_destination(y, x+1, amount,ROTATION_UP, 2)
+                        connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount,ROTATION_LEFT, 2)
 
                         #reverse connection compare to the input:
-                        if b.position[1] > 0:
-                            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0], b.position[1]-1, amount, 2)
-                            connection_map_out_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]-1, b.position[1]-1, amount, 2)
+                        if x > 0: # going out to left
+                            connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount,ROTATION_LEFT, 2)
+                            connection_map_out_item[item_id][y-1][x-1].add_destination(y-1, x, amount, ROTATION_LEFT, 2)
 
-                        if b.position[0] >= 2:
-                            connection_map_out_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0]-2, b.position[1], amount, 2)
-                            connection_map_out_item[item_id][b.position[0]-1][b.position[1]+1].add_destination(b.position[0]-2, b.position[1]+1, amount, 2)
 
-                        if b.position[1] < GRID_W - 2:
-                            connection_map_out_item[item_id][b.position[0]][b.position[1]+2].add_destination(b.position[0], b.position[1]+1, amount, 2)
-                            connection_map_out_item[item_id][b.position[0]-1][b.position[1]+2].add_destination(b.position[0]-1, b.position[1]+1, amount, 2)
+                        if y >= 2: # going out to bottom
+                            connection_map_out_item[item_id][y-2][x].add_destination(y-1, x, amount, ROTATION_DOWN, 2)
+                            connection_map_out_item[item_id][y-2][x+1].add_destination(y-1, x+1, amount, ROTATION_DOWN, 2)
 
-                        if b.position[0] < GRID_H:
-                            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]+1, b.position[1], amount, 2)
-                            connection_map_out_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0]+1, b.position[1]+1, amount, 2)
+                        if x < GRID_W - 2: # going ot to right
+                            connection_map_out_item[item_id][y][x+2].add_destination(y, x+1, amount, ROTATION_RIGHT, 2)
+                            connection_map_out_item[item_id][y-1][x+2].add_destination(y-1, x+1, amount, ROTATION_RIGHT, 2)
+
+                        if y < GRID_H: # going out to top
+                            connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
+                            connection_map_out_item[item_id][y+1][x+1].add_destination(y, x+1, amount, ROTATION_UP, 2)
+
 
     if b.block_ID == BLOCK_ID_item_source:
         for output in b.outputs:
             item_id, amount = output
-            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]+1, b.position[1], amount, 2)
-            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0]-1, b.position[1], amount, 2)
-            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0], b.position[1]+1, amount, 2)
-            connection_map_out_item[item_id][b.position[0]][b.position[1]].add_destination(b.position[0], b.position[1]-1, amount, 2)
-    
+            y = b.position[0]
+            x = b.position[1]
+            
+            
+            if x > 0: # going from left
+                connection_map_out_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
+            if y >= 1: # going out to bottom
+                connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
+            if x < GRID_W - 1: # going ot to right
+                connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
+            if y < GRID_H: # going out to top
+                connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
+            
 
 
     if b.block_ID == BLOCK_ID_item_void:
         for input in b.inputs:
             item_id, amount = input
-            connection_map_in_item[item_id][b.position[0]+1][b.position[1]].add_destination(b.position[0], b.position[1], amount, 2)
-            connection_map_in_item[item_id][b.position[0]-1][b.position[1]].add_destination(b.position[0], b.position[1], amount, 2)
-            connection_map_in_item[item_id][b.position[0]][b.position[1]+1].add_destination(b.position[0], b.position[1], amount, 2)
-            connection_map_in_item[item_id][b.position[0]][b.position[1]-1].add_destination(b.position[0], b.position[1], amount, 2)
+
+
+            y = b.position[0]
+            x = b.position[1]
+
+            if x > 0: # going from left
+                connection_map_in_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
+            if y >= 1: # going from bottom
+                connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount, ROTATION_UP, 2)
+            if x < GRID_W - 1: # going from right
+                connection_map_in_item[item_id][y][x].add_destination(y, x+1, amount, ROTATION_LEFT, 2)
+            if y < GRID_H: # going from top
+                connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
 
 
 
-print(foot_print_map)
 
 
 
@@ -193,10 +216,10 @@ print(foot_print_map)
 
 
 
+place_block(1,1, BLOCK_ID_graph_press, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
 
+place_block(1,0, BLOCK_ID_item_source, ROTATION_DOWN, 6, foot_print_map, items_in, items_out)
 
-
-place_block(1,0, BLOCK_ID_graph_press, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
-
+place_block(1,3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
 
 print(foot_print_map)
