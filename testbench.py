@@ -7,10 +7,8 @@ def main() -> None:
     if not test_case_path:
         print("No test case path provided.")
         return
-
     test_cases = sc.load_test_cases(test_case_path)
     total_cases = len(test_cases)
-
     for index, test_case in enumerate(test_cases, start=1):
         passed, actual_records, expected_records = sc.run_test_case(test_case)
 

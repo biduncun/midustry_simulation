@@ -61,6 +61,54 @@
         { "item_id": 4, "from": [2, 3], "to": [2, 4], "flow": 0.111111111, "rotation": 3, "strength": 2 },
         { "item_id": 4, "from": [3, 2], "to": [4, 2], "flow": 0.111111111, "rotation": 1, "strength": 2 }
       ]
+    },
+    {
+      "placements": [
+        { "y": 2, "x": 1, "block_id": 129, "rotation": 0, "config": 6 },
+        { "y": 3, "x": 1, "block_id": 42, "rotation": 1, "config": 6 },
+        { "y": 4, "x": 1, "block_id": 130, "rotation": 0, "config": 6 }        
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [2, 1], "to": [3, 1], "flow": 4.0, "rotation": 1, "strength": 2 },
+        { "item_id": 6, "from": [3, 1], "to": [4, 1], "flow": 4.0, "rotation": 1, "strength": 2 }  
+      ]
+    },
+    {
+      "placements": [
+        { "y": 3, "x": 0, "block_id": 129, "rotation": 0, "config": 6 },
+        { "y": 3, "x": 1, "block_id": 42, "rotation": 1, "config": 6 },
+        { "y": 4, "x": 1, "block_id": 130, "rotation": 0, "config": 6 }        
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [3, 0], "to": [3, 1], "flow": 4.0, "rotation": 3, "strength": 2 },
+        { "item_id": 6, "from": [3, 1], "to": [4, 1], "flow": 4.0, "rotation": 1, "strength": 2 }  
+      ]
+    },
+    {
+      "placements": [
+        { "y": 3, "x": 2, "block_id": 129, "rotation": 0, "config": 6 },
+        { "y": 3, "x": 1, "block_id": 42, "rotation": 1, "config": 6 },
+        { "y": 4, "x": 1, "block_id": 130, "rotation": 0, "config": 6 }        
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [3, 2], "to": [3, 1], "flow": 4.0, "rotation": 2, "strength": 2 },
+        { "item_id": 6, "from": [3, 1], "to": [4, 1], "flow": 4.0, "rotation": 1, "strength": 2 }  
+      ]
+    },
+    {
+      "placements": [
+        { "y": 3, "x": 2, "block_id": 129, "rotation": 0, "config": 6 },
+        { "y": 3, "x": 3, "block_id": 42, "rotation": 3, "config": 6 },
+        { "y": 3, "x": 4, "block_id": 42, "rotation": 3, "config": 6 },       
+        { "y": 3, "x": 5, "block_id": 1, "rotation": 0, "config": 0 },
+        { "y": 3, "x": 7, "block_id": 130, "rotation": 0, "config": 0 }
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [3, 2], "to": [3, 3], "flow": 0.666666666, "rotation": 3, "strength": 2 },
+        { "item_id": 6, "from": [3, 3], "to": [3, 4], "flow": 0.666666666, "rotation": 3, "strength": 2 },
+        { "item_id": 6, "from": [3, 4], "to": [3, 5], "flow": 0.666666666, "rotation": 3, "strength": 2 },
+        { "item_id": 4, "from": [3, 6], "to": [3, 7], "flow": 0.333333333, "rotation": 3, "strength": 2 }
+      ]
     }
     
   ]

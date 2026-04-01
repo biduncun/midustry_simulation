@@ -27,8 +27,8 @@ ROTATION_UP = 1
 ROTATION_LEFT = 2
 ROTATION_RIGHT = 3
 
-GRID_W = 6
-GRID_H = 6
+GRID_W = 8
+GRID_H = 8
 
 class Block:
     def __init__(self):
@@ -130,6 +130,13 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.can_be_unloaded = False
         b.inputs = [(1, 10000.0),(2, 10000.0),(3, 10000.0),(4, 10000.0),(5, 10000.0),(6, 10000.0),(7, 10000.0),(8, 10000.0),(9, 10000.0),(10, 10000.0),(11, 10000.0),(12, 10000.0),(13, 10000.0),(14, 10000.0),(15, 10000.0),(16, 10000.0),(17, 10000.0),(18, 10000.0),(19, 10000.0),(20, 10000.0)]
     
+
+    if block_ID == BLOCK_ID_conveyor:
+        b.size = 1
+        b.is_factory = False
+        b.can_be_unloaded = False
+        b.inputs = [(1, 4.0),(2, 4.0),(3, 4.0),(4, 4.0),(5, 4.0),(6, 4.0),(7, 4.0),(8, 4.0),(9, 4.0),(10, 4.0),(11, 4.0),(12, 4.0),(13, 4.0),(14, 4.0),(15, 4.0),(16, 4.0),(17, 4.0),(18, 4.0),(19, 4.0),(20, 4.0)]
+        
     foot_print_map[y][x] = b
 
     create_connection_map_per_block(b, items_in, items_out)
@@ -148,7 +155,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                 if b.position[0] > 0 and b.position[0] < GRID_H and b.position[1] >= 0 and b.position[1] < GRID_W-1:
                     y = b.position[0]
                     x = b.position[1]
-                    side_amount = amount / 2.0
+                    side_amount = amount
                     connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount,ROTATION_DOWN, 2)
                     connection_map_in_item[item_id][y-1][x].add_destination(y-1, x+1, amount,ROTATION_RIGHT, 2)
                     connection_map_in_item[item_id][y-1][x+1].add_destination(y, x+1, amount,ROTATION_UP, 2)
@@ -203,6 +210,37 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                             connection_map_out_item[item_id][y+1][x+1].add_destination(y, x+1, side_amount, ROTATION_UP, 2)
 
 
+
+    if b.block_ID == BLOCK_ID_conveyor:
+        for input in b.inputs:
+            item_id, amount = input
+
+
+            y = b.position[0]
+            x = b.position[1]
+
+            if x > 0 and b.rotation != ROTATION_LEFT: # going from left
+                connection_map_in_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
+            if y >= 1 and b.rotation != ROTATION_DOWN: # going from bottom
+                connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount, ROTATION_UP, 2)
+            if x < GRID_W - 1 and b.rotation != ROTATION_RIGHT: # going from right
+                connection_map_in_item[item_id][y][x].add_destination(y, x+1, amount, ROTATION_LEFT, 2)
+            if y < GRID_H - 1 and b.rotation != ROTATION_UP: # going from top
+                connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
+            
+
+            if x > 0 and b.rotation == ROTATION_LEFT: # going from left
+                connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount, ROTATION_LEFT, 2)
+            if y >= 1 and b.rotation==ROTATION_DOWN: # going out to bottom
+                connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
+            if x < GRID_W - 1 and b.rotation == ROTATION_RIGHT: # going ot to right
+                connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
+            if y < GRID_H - 1 and b.rotation == ROTATION_UP: # going out to top
+                connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
+            
+
+
+
     if b.block_ID == BLOCK_ID_item_source:
         for output in b.outputs:
             item_id, amount = output
@@ -211,7 +249,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             
             
             if x > 0: # going from left
-                connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
+                connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount, ROTATION_LEFT, 2)
             if y >= 1: # going out to bottom
                 connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
             if x < GRID_W - 1: # going ot to right
@@ -482,15 +520,34 @@ def run_component_maxflow(capacity, metadata, source_supplies: dict[int, float],
 def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     actual_flow: List[List[List[Out_going_edge]]] = create_empty_flow_map()
 
-    source_y, source_x = find_first_block(BLOCK_ID_item_source)
-    press_positions = find_all_blocks(BLOCK_ID_graph_press)
-    void_positions = find_all_blocks(BLOCK_ID_item_void)
+    source_positions = [
+        (y, x)
+        for y in range(GRID_H)
+        for x in range(GRID_W)
+        if foot_print_map[y][x].block_ID == BLOCK_ID_item_source
+    ]
+    press_positions = [
+        (y, x)
+        for y in range(GRID_H)
+        for x in range(GRID_W)
+        if foot_print_map[y][x].block_ID == BLOCK_ID_graph_press
+    ]
+    void_positions = [
+        (y, x)
+        for y in range(GRID_H)
+        for x in range(GRID_W)
+        if foot_print_map[y][x].block_ID == BLOCK_ID_item_void
+    ]
+
+    if not source_positions:
+        return actual_flow
 
     press_blocks = [foot_print_map[press_y][press_x] for press_y, press_x in press_positions]
     press_node_groups = [block_nodes(press_block) for press_block in press_blocks]
     void_nodes = [node_id(void_y, void_x) for void_y, void_x in void_positions]
 
     coal_supply = 0.0
+    source_y, source_x = source_positions[0]
     for output_item_id, amount in foot_print_map[source_y][source_x].outputs:
         if output_item_id == ITEM_ID_coal:
             coal_supply = float(amount)
@@ -550,7 +607,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                 break
 
         if coal_to_press > 1e-12 and coal_required > 1e-12 and graphite_output > 1e-12:
-            produced_graphite = min(graphite_output, coal_to_press)
+            produced_graphite = min(graphite_output, (coal_to_press / coal_required) * graphite_output)
             sink_exit_nodes = press_sink_exit_nodes.get(press_block.position, [])
 
             if press_block.size == 2 and len(sink_exit_nodes) > 1:
@@ -570,6 +627,42 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         ITEM_ID_graphite,
         actual_flow,
     )
+
+    if void_nodes:
+        source_supplies_by_item: dict[int, dict[int, float]] = defaultdict(dict)
+        items_with_non_void_consumers: set[int] = set()
+
+        for y in range(GRID_H):
+            for x in range(GRID_W):
+                block = foot_print_map[y][x]
+                if block.block_ID == -1:
+                    continue
+
+                if block.block_ID == BLOCK_ID_item_source:
+                    for item_id, amount in block.outputs:
+                        source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
+                    continue
+
+                if block.block_ID == BLOCK_ID_item_void:
+                    continue
+
+                if block.is_factory:
+                    for item_id, _amount in block.inputs:
+                        items_with_non_void_consumers.add(item_id)
+
+        for item_id, source_supplies in source_supplies_by_item.items():
+            if item_id in items_with_non_void_consumers:
+                continue
+
+            capacity, metadata = build_capacity_graph_for_item(item_id)
+            run_component_maxflow(
+                capacity,
+                metadata,
+                source_supplies,
+                set(void_nodes),
+                item_id,
+                actual_flow,
+            )
 
     return actual_flow
 
