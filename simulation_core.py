@@ -354,6 +354,38 @@ def size2_block_cycle_nodes(block: Block) -> List[int]:
     ]
 
 
+def block_covering_cell(y: int, x: int) -> Block | None:
+    direct_block = foot_print_map[y][x]
+    if direct_block.block_ID != -1:
+        return direct_block
+
+    for anchor_y in range(GRID_H):
+        for anchor_x in range(GRID_W):
+            block = foot_print_map[anchor_y][anchor_x]
+            if block.block_ID == -1 or block.size != 2:
+                continue
+            for dy, dx in ((0, 0), (-1, 0), (-1, 1), (0, 1)):
+                if anchor_y + dy == y and anchor_x + dx == x:
+                    return block
+
+    return None
+
+
+def conveyor_output_cell(block: Block) -> tuple[int, int] | None:
+    y, x = block.position
+    if block.block_ID != BLOCK_ID_conveyor:
+        return None
+    if block.rotation == ROTATION_LEFT and x > 0:
+        return (y, x - 1)
+    if block.rotation == ROTATION_DOWN and y >= 1:
+        return (y - 1, x)
+    if block.rotation == ROTATION_RIGHT and x < GRID_W - 1:
+        return (y, x + 1)
+    if block.rotation == ROTATION_UP and y < GRID_H - 1:
+        return (y + 1, x)
+    return None
+
+
 def build_capacity_graph_for_item(item_id: int):
     capacity = defaultdict(lambda: defaultdict(float))
     metadata: dict[tuple[int, int], tuple[int, int]] = {}
@@ -364,12 +396,23 @@ def build_capacity_graph_for_item(item_id: int):
 
             for (ny, nx), (edge_flow, rotation, strength) in items_out[item_id][y][x].destinations.items():
                 if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                    source_block = block_covering_cell(y, x)
+                    destination_block = block_covering_cell(ny, nx)
+                    if destination_block is None:
+                        continue
+                    if destination_block.block_ID != BLOCK_ID_item_source and source_block is not destination_block and (y, x) not in items_in[item_id][ny][nx].destinations:
+                        continue
                     destination = node_id(ny, nx)
                     capacity[source][destination] += float(edge_flow)
                     metadata[(source, destination)] = (rotation, strength)
 
             for (ny, nx), (edge_flow, rotation, strength) in items_in[item_id][y][x].destinations.items():
                 if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                    source_block = block_covering_cell(ny, nx)
+                    if source_block is not None and source_block.block_ID == BLOCK_ID_conveyor:
+                        conveyor_destination = conveyor_output_cell(source_block)
+                        if conveyor_destination != (y, x):
+                            continue
                     source_from_neighbor = node_id(ny, nx)
                     capacity[source_from_neighbor][source] += float(edge_flow)
                     metadata[(source_from_neighbor, source)] = (rotation, strength)
