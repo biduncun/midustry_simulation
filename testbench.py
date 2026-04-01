@@ -2,12 +2,11 @@ import simulation_core as sc
 
 
 def main() -> None:
-    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/sample_test_case.json"
+    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/TEST_conveyor.json"
     test_case_path = path
     if not test_case_path:
         print("No test case path provided.")
         return
-
     test_cases = sc.load_test_cases(test_case_path)
     total_cases = len(test_cases)
     for index, test_case in enumerate(test_cases, start=1):
