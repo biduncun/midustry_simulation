@@ -1,11 +1,71 @@
+import sys
+from pathlib import Path
+
 import simulation_core as sc
 
 FLOW_EPSILON = 1e-6
 
+DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_bridge.json")
+FLOW_COMPARE_PRECISION = 6
+
+
+def resolve_test_case_path() -> str:
+    if len(sys.argv) > 1 and sys.argv[1]:
+        return sys.argv[1]
+    return str(DEFAULT_TEST_CASE_PATH)
+
+
+def flow_record_key(record: dict) -> tuple:
+    return (
+        record["item_id"],
+        tuple(record["from"]),
+        tuple(record["to"]),
+        round(float(record["flow"]), FLOW_COMPARE_PRECISION),
+        record["rotation"],
+        record["strength"],
+    )
+
+
+def matches_no_flow(record: dict, expectation: dict) -> bool:
+    if "y" in expectation and "x" in expectation:
+        if record["from"] != [expectation["y"], expectation["x"]]:
+            return False
+    if "from" in expectation and record["from"] != list(expectation["from"]):
+        return False
+    if "to" in expectation and record["to"] != list(expectation["to"]):
+        return False
+    if "item_id" in expectation and record["item_id"] != expectation["item_id"]:
+        return False
+    if "rotation" in expectation and record["rotation"] != expectation["rotation"]:
+        return False
+    if "strength" in expectation and record["strength"] != expectation["strength"]:
+        return False
+    if "block_id" in expectation:
+        block = sc.foot_print_map[record["from"][0]][record["from"][1]]
+        if block.block_ID != expectation["block_id"]:
+            return False
+    return True
+
+
+def passes_mindustry_expectations(
+    actual_records: list[dict],
+    expected_records: list[dict],
+    expected_no_flow: list[dict],
+) -> bool:
+    actual_set = {flow_record_key(record) for record in actual_records}
+    if expected_records and not all(flow_record_key(record) in actual_set for record in expected_records):
+        return False
+
+    return not any(
+        matches_no_flow(record, expectation)
+        for expectation in expected_no_flow
+        for record in actual_records
+    )
+
 
 def main() -> None:
-    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/sample_test_case.json"
-    test_case_path = path
+    test_case_path = resolve_test_case_path()
+
     def ascii_flow_with_strength(connection_map) -> str:
         lines: list[str] = []
         for item_id, item_grid in enumerate(connection_map):
@@ -59,58 +119,8 @@ def main() -> None:
             if abs(float(record["flow"])) > FLOW_EPSILON
         ]
 
-        expected_flow = test_case.get("expected_flow", [])
         expected_no_flow = test_case.get("expected_no_flow", [])
-        if expected_flow:
-            actual_set = {
-                (
-                    record["item_id"],
-                    tuple(record["from"]),
-                    tuple(record["to"]),
-                    round(float(record["flow"]), 6),
-                    record["rotation"],
-                    record["strength"],
-                )
-                for record in actual_records
-            }
-            passed = all(
-                (
-                    record["item_id"],
-                    tuple(record["from"]),
-                    tuple(record["to"]),
-                    round(float(record["flow"]), 6),
-                    record["rotation"],
-                    record["strength"],
-                ) in actual_set
-                for record in expected_records
-            )
-
-        if passed and expected_no_flow:
-            def matches_no_flow(record: dict, expectation: dict) -> bool:
-                if "y" in expectation and "x" in expectation:
-                    if record["from"] != [expectation["y"], expectation["x"]]:
-                        return False
-                if "from" in expectation and record["from"] != list(expectation["from"]):
-                    return False
-                if "to" in expectation and record["to"] != list(expectation["to"]):
-                    return False
-                if "item_id" in expectation and record["item_id"] != expectation["item_id"]:
-                    return False
-                if "rotation" in expectation and record["rotation"] != expectation["rotation"]:
-                    return False
-                if "strength" in expectation and record["strength"] != expectation["strength"]:
-                    return False
-                if "block_id" in expectation:
-                    block = sc.foot_print_map[record["from"][0]][record["from"][1]]
-                    if block.block_ID != expectation["block_id"]:
-                        return False
-                return True
-
-            passed = not any(
-                matches_no_flow(record, expectation)
-                for expectation in expected_no_flow
-                for record in actual_records
-            )
+        passed = passes_mindustry_expectations(actual_records, expected_records, expected_no_flow)
 
         if passed:
             print(f"PASS {index}/{total_cases}")

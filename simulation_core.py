@@ -809,7 +809,6 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             if y < GRID_H - 1: # going from top
                 connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
     
-
 def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
     footprint_ascii: List[List[str]] = [[".." for _ in range(GRID_W)] for _ in range(GRID_H)]
 
@@ -846,11 +845,19 @@ def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
                             footprint_ascii[ny][nx] = "##"
 
     rows: List[str] = []
-    border = "+" + "+".join(["----"] * GRID_W) + "+"
-    for row in reversed(footprint_ascii):
-        rows.append(border)
-        rows.append("|" + "|".join(f"{cell:^4}" for cell in row) + "|")
-    rows.append(border)
+    cell_width = 4
+    label_width = max(len(str(GRID_H - 1)), len(str(GRID_W - 1)))
+    row_prefix = " " * (label_width + 1)
+    border = "+" + "+".join(["-" * cell_width] * GRID_W) + "+"
+    border_line = row_prefix + border
+
+    rows.append(" " * (label_width + 2) + "".join(f"{x:^{cell_width + 1}}" for x in range(GRID_W)))
+    for y in range(GRID_H - 1, -1, -1):
+        rows.append(border_line)
+        rows.append(f"{y:>{label_width}} " + "|" + "|".join(f"{cell:^{cell_width}}" for cell in footprint_ascii[y]) + "|")
+    rows.append(border_line)
+    rows.append(" " * (label_width + 2) + "".join(f"{x:^{cell_width + 1}}" for x in range(GRID_W)))
+    
     return "\n".join(rows)
 
 
@@ -2040,9 +2047,56 @@ def expected_flow_to_records(expected_flow: list[dict], precision: int = 9) -> l
     return records
 
 
+def flow_record_key(record: dict, precision: int = 6) -> tuple:
+    return (
+        record["item_id"],
+        tuple(record["from"]),
+        tuple(record["to"]),
+        round(float(record["flow"]), precision),
+        record["rotation"],
+        record["strength"],
+    )
+
+
+def matches_no_flow_expectation(record: dict, expectation: dict) -> bool:
+    if "y" in expectation and "x" in expectation:
+        if record["from"] != [expectation["y"], expectation["x"]]:
+            return False
+    if "from" in expectation and record["from"] != list(expectation["from"]):
+        return False
+    if "to" in expectation and record["to"] != list(expectation["to"]):
+        return False
+    if "item_id" in expectation and record["item_id"] != expectation["item_id"]:
+        return False
+    if "rotation" in expectation and record["rotation"] != expectation["rotation"]:
+        return False
+    if "strength" in expectation and record["strength"] != expectation["strength"]:
+        return False
+    if "block_id" in expectation:
+        block = foot_print_map[record["from"][0]][record["from"][1]]
+        if block.block_ID != expectation["block_id"]:
+            return False
+    return True
+
+
 def run_test_case(test_case: dict) -> tuple[bool, list[dict], list[dict]]:
     apply_test_case(test_case)
     actual_flow = compute_actual_flow()
-    actual_records = flow_to_records(actual_flow)
+    actual_records = [
+        record
+        for record in flow_to_records(actual_flow)
+        if abs(float(record["flow"])) > 1e-6
+    ]
     expected_records = expected_flow_to_records(test_case.get("expected_flow", []))
-    return actual_records == expected_records, actual_records, expected_records
+    actual_set = {flow_record_key(record) for record in actual_records}
+    passed = all(flow_record_key(record) in actual_set for record in expected_records)
+
+    if passed:
+        expected_no_flow = test_case.get("expected_no_flow", [])
+        passed = not any(
+            matches_no_flow_expectation(record, expectation)
+            for expectation in expected_no_flow
+            for record in actual_records
+        )
+
+    return passed, actual_records, expected_records
