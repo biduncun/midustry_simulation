@@ -1,8 +1,10 @@
 import simulation_core as sc
 
+FLOW_EPSILON = 1e-6
+
 
 def main() -> None:
-    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/TEST_bridge.json"
+    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/sample_test_case.json"
     test_case_path = path
     def ascii_flow_with_strength(connection_map) -> str:
         lines: list[str] = []
@@ -10,18 +12,22 @@ def main() -> None:
             item_lines: list[str] = []
             for y, row in enumerate(item_grid):
                 for x, edge in enumerate(row):
-                    if not edge.destinations and not edge.flow_destinations:
+                    visible_flows = [
+                        (dy, dx, flow, flow_rotation, strength)
+                        for dy, dx, flow, flow_rotation, strength in sorted(sc.iter_edge_flows(edge))
+                        if abs(float(flow)) > FLOW_EPSILON
+                    ]
+                    if not visible_flows:
                         continue
                     destinations = ", ".join(
                         f"({dy},{dx}) {sc.ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g} [s={strength}]"
-                        for dy, dx, flow, flow_rotation, strength in sorted(sc.iter_edge_flows(edge))
+                        for dy, dx, flow, flow_rotation, strength in visible_flows
                     )
                     item_lines.append(f"  ({y},{x}) -> {destinations}")
             if item_lines:
                 lines.append(f"item {item_id}:")
                 lines.extend(item_lines)
         return "\n".join(lines) if lines else "(no flow)"
-
     def format_expected_output(expected_records: list[dict], expected_no_flow: list[dict]) -> str:
         lines: list[str] = []
         if expected_records:
@@ -47,6 +53,11 @@ def main() -> None:
     total_cases = len(test_cases)
     for index, test_case in enumerate(test_cases, start=1):
         passed, actual_records, expected_records = sc.run_test_case(test_case)
+        actual_records = [
+            record
+            for record in actual_records
+            if abs(float(record["flow"])) > FLOW_EPSILON
+        ]
 
         expected_flow = test_case.get("expected_flow", [])
         expected_no_flow = test_case.get("expected_no_flow", [])

@@ -33,6 +33,8 @@ GRID_W = 8
 GRID_H = 8
 
 class Block:
+    __slots__ = ("block_ID", "inputs", "outputs", "size", "config", "rotation", "position", "can_be_unloaded", "is_factory")
+
     def __init__(self):
         self.block_ID: int = -1
         self.inputs: List[tuple[int, float]] = []
@@ -45,16 +47,100 @@ class Block:
         self.is_factory: bool = False
 
 
+EMPTY_BLOCK = Block()
+
+
+def covered_cells_for_block(block: Block) -> list[tuple[int, int]]:
+    if block.block_ID == -1:
+        return []
+
+    y, x = block.position
+    if block.size == 2:
+        return [
+            (ny, nx)
+            for ny, nx in ((y, x), (y - 1, x), (y - 1, x + 1), (y, x + 1))
+            if 0 <= ny < GRID_H and 0 <= nx < GRID_W
+        ]
+    return [(y, x)]
+
+
+class SparseBlockRowProxy:
+    __slots__ = ("grid", "y")
+
+    def __init__(self, grid: "SparseBlockGrid", y: int):
+        self.grid = grid
+        self.y = y
+
+    def __getitem__(self, x: int) -> Block:
+        return self.grid._data.get((self.y, x), EMPTY_BLOCK)
+
+    def __setitem__(self, x: int, block: Block) -> None:
+        self.grid.set_cell(self.y, x, block)
+
+    def __iter__(self):
+        for x in range(GRID_W):
+            yield self[x]
+
+
+class SparseBlockGrid:
+    __slots__ = ("_data", "_positions_by_block_id", "_coverage")
+
+    def __init__(self):
+        self._data: dict[tuple[int, int], Block] = {}
+        self._positions_by_block_id: dict[int, set[tuple[int, int]]] = defaultdict(set)
+        self._coverage: dict[tuple[int, int], Block] = {}
+
+    def clear(self) -> None:
+        self._data.clear()
+        self._positions_by_block_id.clear()
+        self._coverage.clear()
+
+    def __getitem__(self, y: int) -> SparseBlockRowProxy:
+        return SparseBlockRowProxy(self, y)
+
+    def __iter__(self):
+        for y in range(GRID_H):
+            yield SparseBlockRowProxy(self, y)
+
+    def set_cell(self, y: int, x: int, block: Block) -> None:
+        old_block = self._data.pop((y, x), None)
+        if old_block is not None:
+            self._positions_by_block_id[old_block.block_ID].discard((y, x))
+            for covered_y, covered_x in covered_cells_for_block(old_block):
+                if self._coverage.get((covered_y, covered_x)) is old_block:
+                    self._coverage.pop((covered_y, covered_x), None)
+
+        if block.block_ID == -1:
+            return
+
+        self._data[(y, x)] = block
+        self._positions_by_block_id[block.block_ID].add((y, x))
+        for covered_y, covered_x in covered_cells_for_block(block):
+            self._coverage[(covered_y, covered_x)] = block
+
+    def iter_blocks(self):
+        for position in sorted(self._data):
+            yield position, self._data[position]
+
+    def positions_for_block(self, block_id: int) -> list[tuple[int, int]]:
+        return sorted(self._positions_by_block_id.get(block_id, ()))
+
+    def block_covering(self, y: int, x: int) -> Block | None:
+        return self._coverage.get((y, x))
 
 
 
-foot_print_map:List[List[Block]] =  [[Block() for _ in range(GRID_W)] for _ in range(GRID_H)]
+
+
+foot_print_map = SparseBlockGrid()
 
 
 
 
 
 class Out_going_edge:
+    __slots__ = ("destinations", "flow_destinations")
+
     def __init__(self):
         # where the edge goes to, the amount of items that can be sent, and the strength of connection
         self.destinations: dict[tuple[int, int], list[tuple[float, int, int]]] = {}
@@ -96,20 +182,224 @@ def get_best_destination_entry(edge: Out_going_edge, y: int, x: int) -> tuple[fl
     return max(entries, key=lambda entry: (entry[2], entry[0], entry[1]))
 
 
+EMPTY_DESTINATIONS: dict[tuple[int, int], list[tuple[float, int, int]]] = {}
+EMPTY_FLOW_DESTINATIONS: tuple[tuple[int, int, float, int, int], ...] = ()
+
+
+class SparseEdgeCell:
+    __slots__ = ("layer", "y", "x")
+
+    def __init__(self, layer: "SparseEdgeLayer", y: int, x: int):
+        self.layer = layer
+        self.y = y
+        self.x = x
+
+    @property
+    def destinations(self):
+        edge = self.layer._data.get((self.y, self.x))
+        if edge is None:
+            return EMPTY_DESTINATIONS
+        return edge.destinations
+
+    @property
+    def flow_destinations(self):
+        edge = self.layer._data.get((self.y, self.x))
+        if edge is None:
+            return EMPTY_FLOW_DESTINATIONS
+        return edge.flow_destinations
+
+    @flow_destinations.setter
+    def flow_destinations(self, value) -> None:
+        edge = self.layer._data.get((self.y, self.x))
+        if edge is None:
+            if not value:
+                return
+            edge = self.layer.ensure(self.y, self.x)
+        edge.flow_destinations = list(value)
+        if not edge.destinations and not edge.flow_destinations:
+            self.layer._data.pop((self.y, self.x), None)
+
+    def add_destination(self, x: int, y: int, flow: float, flow_rotation: int, connection_strength: int) -> None:
+        self.layer.ensure(self.y, self.x).add_destination(x, y, flow, flow_rotation, connection_strength)
+
+    def add_flow_destination(self, x: int, y: int, flow: float, flow_rotation: int, connection_strength: int) -> None:
+        self.layer.ensure(self.y, self.x).add_flow_destination(x, y, flow, flow_rotation, connection_strength)
+
+
+class SparseEdgeRowProxy:
+    __slots__ = ("layer", "y")
+
+    def __init__(self, layer: "SparseEdgeLayer", y: int):
+        self.layer = layer
+        self.y = y
+
+    def __getitem__(self, x: int) -> SparseEdgeCell:
+        return SparseEdgeCell(self.layer, self.y, x)
+
+    def __setitem__(self, x: int, edge: Out_going_edge) -> None:
+        if edge.destinations or edge.flow_destinations:
+            self.layer._data[(self.y, x)] = edge
+        else:
+            self.layer._data.pop((self.y, x), None)
+
+    def __iter__(self):
+        for x in range(GRID_W):
+            yield self[x]
+
+
+class SparseEdgeLayer:
+    __slots__ = ("_data",)
+
+    def __init__(self):
+        self._data: dict[tuple[int, int], Out_going_edge] = {}
+
+    def __getitem__(self, y: int) -> SparseEdgeRowProxy:
+        return SparseEdgeRowProxy(self, y)
+
+    def __iter__(self):
+        for y in range(GRID_H):
+            yield SparseEdgeRowProxy(self, y)
+
+    def ensure(self, y: int, x: int) -> Out_going_edge:
+        return self._data.setdefault((y, x), Out_going_edge())
+
+    def iter_active_positions(self):
+        for position in sorted(self._data):
+            yield position
+
+    def clear(self) -> None:
+        self._data.clear()
+
+
+class SparseFlowCube:
+    __slots__ = ("_layers",)
+
+    def __init__(self, layer_count: int):
+        self._layers = [SparseEdgeLayer() for _ in range(layer_count)]
+
+    def __getitem__(self, item_id: int) -> SparseEdgeLayer:
+        return self._layers[item_id]
+
+    def __iter__(self):
+        return iter(self._layers)
+
+    def __len__(self) -> int:
+        return len(self._layers)
+
+    def clear(self) -> None:
+        for layer in self._layers:
+            layer.clear()
+
+
+class SparseIntRowProxy:
+    __slots__ = ("layer", "y")
+
+    def __init__(self, layer: "SparseIntLayer", y: int):
+        self.layer = layer
+        self.y = y
+
+    def __getitem__(self, x: int) -> int:
+        return self.layer._data.get((self.y, x), 0)
+
+    def __setitem__(self, x: int, value: int) -> None:
+        if value:
+            self.layer._data[(self.y, x)] = value
+        else:
+            self.layer._data.pop((self.y, x), None)
+
+    def __iter__(self):
+        for x in range(GRID_W):
+            yield self[x]
+
+
+class SparseIntLayer:
+    __slots__ = ("_data",)
+
+    def __init__(self):
+        self._data: dict[tuple[int, int], int] = {}
+
+    def __getitem__(self, y: int) -> SparseIntRowProxy:
+        return SparseIntRowProxy(self, y)
+
+    def __iter__(self):
+        for y in range(GRID_H):
+            yield SparseIntRowProxy(self, y)
+
+    def clear(self) -> None:
+        self._data.clear()
+
+
+class SparseIntCube:
+    __slots__ = ("_layers",)
+
+    def __init__(self, layer_count: int):
+        self._layers = [SparseIntLayer() for _ in range(layer_count)]
+
+    def __getitem__(self, item_id: int) -> SparseIntLayer:
+        return self._layers[item_id]
+
+    def __iter__(self):
+        return iter(self._layers)
+
+    def __len__(self) -> int:
+        return len(self._layers)
+
+    def clear(self) -> None:
+        for layer in self._layers:
+            layer.clear()
+
+
+def iter_placed_blocks(grid):
+    if isinstance(grid, SparseBlockGrid):
+        yield from grid.iter_blocks()
+        return
+
+    for y, row in enumerate(grid):
+        for x, block in enumerate(row):
+            if block.block_ID != -1:
+                yield (y, x), block
+
+
+def positions_for_block(block_id: int) -> list[tuple[int, int]]:
+    if isinstance(foot_print_map, SparseBlockGrid):
+        return foot_print_map.positions_for_block(block_id)
+
+    positions: list[tuple[int, int]] = []
+    for y, row in enumerate(foot_print_map):
+        for x, block in enumerate(row):
+            if block.block_ID == block_id:
+                positions.append((y, x))
+    return positions
+
+
+def iter_non_empty_edges(item_grid):
+    if isinstance(item_grid, SparseEdgeLayer):
+        for y, x in item_grid.iter_active_positions():
+            edge = item_grid[y][x]
+            if edge.destinations or edge.flow_destinations:
+                yield y, x, edge
+        return
+
+    for y, row in enumerate(item_grid):
+        for x, edge in enumerate(row):
+            if edge.destinations or edge.flow_destinations:
+                yield y, x, edge
+
+
 
 
 # 20 2D array for storing the connection and possible flow of items
-items_in:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+items_in = SparseFlowCube(21)
 
 # 20 2D array for storing the connection and possible flow of items
-items_out:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+items_out = SparseFlowCube(21)
 
 # 11 2D array for storing the connection and possible flow of liquids
-liquids_in:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+liquids_in = SparseFlowCube(21)
 
-liquids_out:List[List[List[Out_going_edge]]] = [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+liquids_out = SparseFlowCube(21)
 
-test: List[List[List[int]]] = [[[0 for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+test = SparseIntCube(21)
 
 ROTATION_TO_ARROW = {
     ROTATION_DOWN: "v",
@@ -128,19 +418,26 @@ BLOCK_ID_TO_ASCII = {
 
 
 def create_empty_flow_map() -> List[List[List[Out_going_edge]]]:
-    return [[[Out_going_edge() for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+    return SparseFlowCube(21)
+
+
+def create_empty_int_map():
+    return SparseIntCube(21)
 
 
 def reset_state() -> None:
     global foot_print_map, items_in, items_out, liquids_in, liquids_out, test
-    foot_print_map = [[Block() for _ in range(GRID_W)] for _ in range(GRID_H)]
+    foot_print_map = SparseBlockGrid()
     items_in = create_empty_flow_map()
     items_out = create_empty_flow_map()
     liquids_in = create_empty_flow_map()
     liquids_out = create_empty_flow_map()
-    test = [[[0 for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
+    test = create_empty_int_map()
 
 def clear_connection_map(connection_map: List[List[List[Out_going_edge]]]) -> None:
+    if hasattr(connection_map, "clear"):
+        connection_map.clear()
+        return
     for item_id in range(len(connection_map)):
         for y in range(GRID_H):
             for x in range(GRID_W):
@@ -155,12 +452,8 @@ def rebuild_item_connection_maps(
     clear_connection_map(connection_map_in_item)
     clear_connection_map(connection_map_out_item)
 
-    for y in range(GRID_H):
-        for x in range(GRID_W):
-            block = foot_print_map[y][x]
-            if block.block_ID == -1:
-                continue
-            create_connection_map_per_block(block, connection_map_in_item, connection_map_out_item)
+    for (_y, _x), block in iter_placed_blocks(foot_print_map):
+        create_connection_map_per_block(block, connection_map_in_item, connection_map_out_item)
 
 def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_print_map: List[List[Block]], items_in: List[List[List[Out_going_edge]]], items_out: List[List[List[Out_going_edge]]]):
     b = Block()
@@ -355,6 +648,11 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             distance = min(b.config, 4)
             to_y = y + step_y * distance
             to_x = x + step_x * distance
+            has_bridge_target = (
+                0 <= to_x < GRID_W
+                and 0 <= to_y < GRID_H
+                and foot_print_map[to_y][to_x].block_ID == BLOCK_ID_bridge_conveyor
+            )
 
             bridge_input_sources: list[tuple[int, int, int]] = []
             for source_y, source_x, source_rotation in (
@@ -382,11 +680,12 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                 if far_block is not None and far_block.block_ID != BLOCK_ID_bridge_conveyor:
                     bridge_input_sources.append((far_y, far_x, source_rotation))
 
-            for item_id, amount in b.inputs:
-                for source_y, source_x, source_rotation in bridge_input_sources:
-                    connection_map_in_item[item_id][y][x].add_destination(source_y, source_x, amount, source_rotation, 2)
+            if has_bridge_target:
+                for item_id, amount in b.inputs:
+                    for source_y, source_x, source_rotation in bridge_input_sources:
+                        connection_map_in_item[item_id][y][x].add_destination(source_y, source_x, amount, source_rotation, 2)
 
-            if 0 <= to_x < GRID_W and 0 <= to_y < GRID_H and foot_print_map[to_y][to_x].block_ID == BLOCK_ID_bridge_conveyor:
+            if has_bridge_target:
                 for item_id, amount in b.inputs:
                     connection_map_out_item[item_id][y][x].add_destination(to_y, to_x, amount, b.rotation, 2)
             else:
@@ -410,28 +709,68 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
 
                 if terminal_outputs:
                     incoming_bridge_count = 0
-                    for other_y in range(GRID_H):
-                        for other_x in range(GRID_W):
-                            if (other_y, other_x) == (y, x):
-                                continue
-                            other_block = foot_print_map[other_y][other_x]
-                            if other_block.block_ID != BLOCK_ID_bridge_conveyor or other_block.config <= 0:
-                                continue
+                    for (other_y, other_x), other_block in iter_placed_blocks(foot_print_map):
+                        if (other_y, other_x) == (y, x):
+                            continue
+                        if other_block.block_ID != BLOCK_ID_bridge_conveyor or other_block.config <= 0:
+                            continue
 
-                            other_step_y, other_step_x = ROTATION_CHANGE[other_block.rotation]
-                            other_distance = min(other_block.config, 4)
-                            if (
-                                other_y + other_step_y * other_distance == y
-                                and other_x + other_step_x * other_distance == x
-                            ):
-                                incoming_bridge_count += 1
+                        other_step_y, other_step_x = ROTATION_CHANGE[other_block.rotation]
+                        other_distance = min(other_block.config, 4)
+                        if (
+                            other_y + other_step_y * other_distance == y
+                            and other_x + other_step_x * other_distance == x
+                        ):
+                            incoming_bridge_count += 1
 
-                    output_count = len(terminal_outputs)
                     for item_id, amount in b.inputs:
                         terminal_output_amount = min(55.0, amount * max(1, incoming_bridge_count))
-                        shared_amount = terminal_output_amount / output_count
+                        target_capacities: list[tuple[int, int, int, float]] = []
                         for target_y, target_x, target_rotation in terminal_outputs:
-                            connection_map_out_item[item_id][y][x].add_destination(target_y, target_x, shared_amount, target_rotation, 2)
+                            target_block = block_covering_cell(target_y, target_x)
+                            target_capacity = 0.0
+                            if target_block is not None:
+                                for input_item_id, input_amount in target_block.inputs:
+                                    if input_item_id == item_id:
+                                        target_capacity = float(input_amount)
+                                        break
+                            if target_capacity > 1e-12:
+                                target_capacities.append((target_y, target_x, target_rotation, target_capacity))
+
+                        if not target_capacities:
+                            continue
+
+                        remaining_flow = terminal_output_amount
+                        remaining_indexes = list(range(len(target_capacities)))
+                        allocations = [0.0 for _ in target_capacities]
+                        while remaining_flow > 1e-12 and remaining_indexes:
+                            share = remaining_flow / len(remaining_indexes)
+                            next_remaining_indexes: list[int] = []
+                            distributed_flow = 0.0
+                            for index in remaining_indexes:
+                                _target_y, _target_x, _target_rotation, target_capacity = target_capacities[index]
+                                allocation = min(share, target_capacity - allocations[index])
+                                if allocation <= 1e-12:
+                                    continue
+                                allocations[index] += allocation
+                                distributed_flow += allocation
+                                if target_capacity - allocations[index] > 1e-12:
+                                    next_remaining_indexes.append(index)
+                            if distributed_flow <= 1e-12:
+                                break
+                            remaining_flow -= distributed_flow
+                            remaining_indexes = next_remaining_indexes
+
+                        for allocation, (target_y, target_x, target_rotation, _target_capacity) in zip(allocations, target_capacities):
+                            if allocation <= 1e-12:
+                                continue
+                            connection_map_out_item[item_id][y][x].add_destination(
+                                target_y,
+                                target_x,
+                                allocation,
+                                target_rotation,
+                                2,
+                            )
 
 
 
@@ -519,16 +858,12 @@ def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
     lines: List[str] = []
     for item_id, item_grid in enumerate(connection_map):
         item_lines: List[str] = []
-        for y, row in enumerate(item_grid):
-            for x, edge in enumerate(row):
-                if not edge.destinations:
-                    if not edge.flow_destinations:
-                        continue
-                destinations = ", ".join(
-                    f"({dy},{dx}) {ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g}"
-                    for dy, dx, flow, flow_rotation, _strength in sorted(iter_edge_flows(edge))
-                )
-                item_lines.append(f"  ({y},{x}) -> {destinations}")
+        for y, x, edge in iter_non_empty_edges(item_grid):
+            destinations = ", ".join(
+                f"({dy},{dx}) {ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g}"
+                for dy, dx, flow, flow_rotation, _strength in sorted(iter_edge_flows(edge))
+            )
+            item_lines.append(f"  ({y},{x}) -> {destinations}")
         if item_lines:
             lines.append(f"item {item_id}:")
             lines.extend(item_lines)
@@ -567,6 +902,9 @@ def size2_block_cycle_nodes(block: Block) -> List[int]:
 
 
 def block_covering_cell(y: int, x: int) -> Block | None:
+    if isinstance(foot_print_map, SparseBlockGrid):
+        return foot_print_map.block_covering(y, x)
+
     direct_block = foot_print_map[y][x]
     if direct_block.block_ID != -1:
         return direct_block
@@ -857,143 +1195,144 @@ def build_capacity_graph_for_item(item_id: int):
         metadata[(split_node, destination)] = (rotation, strength)
         edge_aliases[(split_node, destination)] = display_edge
 
-    for y in range(GRID_H):
-        for x in range(GRID_W):
-            source = node_id(y, x)
+    active_positions = {
+        *items_out[item_id].iter_active_positions(),
+        *items_in[item_id].iter_active_positions(),
+    }
 
-            for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_out[item_id][y][x]):
-                if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
-                    source_block = block_covering_cell(y, x)
-                    destination_block = block_covering_cell(ny, nx)
-                    if destination_block is None:
-                        continue
-                    if destination_block.is_factory and source_block is not destination_block:
-                        destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
-                        if not destination_consumes_item:
-                            continue
-                    if source_block is not None and source_block.is_factory:
-                        consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
-                        if consumes_item and source_block is not destination_block:
-                            continue
-                    if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
-                        continue
-                    if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, ny, nx, y, x):
-                        continue
-                    if (
-                        destination_block.block_ID != BLOCK_ID_item_source
-                        and source_block is not destination_block
-                        and has_destination(items_in[item_id][ny][nx], y, x)
-                        and (source_block is None or source_block.block_ID != BLOCK_ID_bridge_conveyor)
-                    ):
-                        continue
-                    destination = node_id(ny, nx)
-                    add_capacity_edge(source, destination, float(edge_flow), rotation, strength)
+    for y, x in sorted(active_positions):
+        source = node_id(y, x)
 
-            for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_in[item_id][y][x]):
-                if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
-                    source_block = block_covering_cell(ny, nx)
-                    destination_block = block_covering_cell(y, x)
-                    if destination_block.is_factory and source_block is not destination_block:
-                        destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
-                        if not destination_consumes_item:
-                            continue
-                    if source_block is not None and source_block.is_factory:
-                        consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
-                        if consumes_item and source_block is not destination_block:
-                            continue
-                    if source_block is not None and source_block.block_ID == BLOCK_ID_conveyor:
-                        conveyor_destination = conveyor_output_cell(source_block)
-                        if conveyor_destination != (y, x):
-                            continue
-                    if source_block is not None and source_block.block_ID == BLOCK_ID_bridge_conveyor:
-                        continue
-                    if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
-                        continue
-                    if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, y, x, ny, nx):
-                        continue
-                    source_from_neighbor = node_id(ny, nx)
-                    add_capacity_edge(source_from_neighbor, source, float(edge_flow), rotation, strength)
-
-    for gate_y in range(GRID_H):
-        for gate_x in range(GRID_W):
-            gate_block = foot_print_map[gate_y][gate_x]
-            if gate_block.block_ID != BLOCK_ID_overflow_gate:
-                continue
-
-            source = node_id(gate_y, gate_x)
-            destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x)
-            if not destinations:
-                continue
-
-            preferred_target = destinations[0]
-            fallback_targets = destinations[1:]
-            primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x)
-            primary_input_block = None if primary_input is None else block_covering_cell(primary_input[0], primary_input[1])
-            overflow_strength_penalty = 1 if primary_input_block is not None and primary_input_block.block_ID == BLOCK_ID_overflow_gate else 0
-            downstream_prefers_factory = False
-            preferred_target_block = block_covering_cell(preferred_target[0], preferred_target[1])
-            if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
-                downstream_destinations = overflow_gate_ordered_destinations(item_id, preferred_target[0], preferred_target[1])
-                if downstream_destinations:
-                    downstream_primary_block = block_covering_cell(downstream_destinations[0][0], downstream_destinations[0][1])
-                    downstream_prefers_factory = downstream_primary_block is not None and downstream_primary_block.is_factory
-
-            preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
-            preferred_capacity = overflow_gate_preferred_capacity(item_id, gate_y, gate_x)
-            incoming_capacity = overflow_gate_incoming_capacity(item_id, gate_y, gate_x)
-            if preferred_edge is not None:
-                _edge_flow, rotation, strength = preferred_edge
-
-                if preferred_capacity > 1e-12:
-                    if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
-                        if not overflow_gate_accepts_input_from(item_id, preferred_target[0], preferred_target[1], gate_y, gate_x):
-                            preferred_capacity = 0.0
-                    if preferred_capacity > 1e-12:
-                        destination = node_id(*preferred_target)
-                        add_capacity_edge(
-                            source,
-                            destination,
-                            preferred_capacity,
-                            rotation,
-                            max(strength - 1 - overflow_strength_penalty, 0),
-                        )
-
-            if not fallback_targets:
-                continue
-
-            side_node = next_virtual_node
-            next_virtual_node += 1
-            side_capacity = 0.0
-
-            for target_y, target_x in fallback_targets:
-                destination_block = block_covering_cell(target_y, target_x)
+        for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_out[item_id][y][x]):
+            if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                source_block = block_covering_cell(y, x)
+                destination_block = block_covering_cell(ny, nx)
                 if destination_block is None:
                     continue
-                if downstream_prefers_factory and destination_block.is_factory:
-                    continue
-                if destination_block.block_ID == BLOCK_ID_overflow_gate:
-                    if not overflow_gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x):
+                if destination_block.is_factory and source_block is not destination_block:
+                    destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
+                    if not destination_consumes_item:
                         continue
+                if source_block is not None and source_block.is_factory:
+                    consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
+                    if consumes_item and source_block is not destination_block:
+                        continue
+                if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
+                    continue
+                if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, ny, nx, y, x):
+                    continue
+                if (
+                    destination_block.block_ID != BLOCK_ID_item_source
+                    and source_block is not destination_block
+                    and has_destination(items_in[item_id][ny][nx], y, x)
+                    and (source_block is None or source_block.block_ID != BLOCK_ID_bridge_conveyor)
+                ):
+                    continue
+                destination = node_id(ny, nx)
+                add_capacity_edge(source, destination, float(edge_flow), rotation, strength)
 
-                edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
-                if edge is None:
+        for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_in[item_id][y][x]):
+            if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
+                source_block = block_covering_cell(ny, nx)
+                destination_block = block_covering_cell(y, x)
+                if destination_block.is_factory and source_block is not destination_block:
+                    destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
+                    if not destination_consumes_item:
+                        continue
+                if source_block is not None and source_block.is_factory:
+                    consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
+                    if consumes_item and source_block is not destination_block:
+                        continue
+                if source_block is not None and source_block.block_ID == BLOCK_ID_conveyor:
+                    conveyor_destination = conveyor_output_cell(source_block)
+                    if conveyor_destination != (y, x):
+                        continue
+                if source_block is not None and source_block.block_ID == BLOCK_ID_bridge_conveyor:
+                    continue
+                if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
+                    continue
+                if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, y, x, ny, nx):
+                    continue
+                source_from_neighbor = node_id(ny, nx)
+                add_capacity_edge(source_from_neighbor, source, float(edge_flow), rotation, strength)
+
+    for gate_y, gate_x in positions_for_block(BLOCK_ID_overflow_gate):
+        gate_block = foot_print_map[gate_y][gate_x]
+
+        source = node_id(gate_y, gate_x)
+        destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x)
+        if not destinations:
+            continue
+
+        preferred_target = destinations[0]
+        fallback_targets = destinations[1:]
+        primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x)
+        primary_input_block = None if primary_input is None else block_covering_cell(primary_input[0], primary_input[1])
+        overflow_strength_penalty = 1 if primary_input_block is not None and primary_input_block.block_ID == BLOCK_ID_overflow_gate else 0
+        downstream_prefers_factory = False
+        preferred_target_block = block_covering_cell(preferred_target[0], preferred_target[1])
+        if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
+            downstream_destinations = overflow_gate_ordered_destinations(item_id, preferred_target[0], preferred_target[1])
+            if downstream_destinations:
+                downstream_primary_block = block_covering_cell(downstream_destinations[0][0], downstream_destinations[0][1])
+                downstream_prefers_factory = downstream_primary_block is not None and downstream_primary_block.is_factory
+
+        preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
+        preferred_capacity = overflow_gate_preferred_capacity(item_id, gate_y, gate_x)
+        incoming_capacity = overflow_gate_incoming_capacity(item_id, gate_y, gate_x)
+        if preferred_edge is not None:
+            _edge_flow, rotation, strength = preferred_edge
+
+            if preferred_capacity > 1e-12:
+                if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
+                    if not overflow_gate_accepts_input_from(item_id, preferred_target[0], preferred_target[1], gate_y, gate_x):
+                        preferred_capacity = 0.0
+                if preferred_capacity > 1e-12:
+                    destination = node_id(*preferred_target)
+                    add_capacity_edge(
+                        source,
+                        destination,
+                        preferred_capacity,
+                        rotation,
+                        max(strength - 1 - overflow_strength_penalty, 0),
+                    )
+
+        if not fallback_targets:
+            continue
+
+        side_node = next_virtual_node
+        next_virtual_node += 1
+        side_capacity = 0.0
+
+        for target_y, target_x in fallback_targets:
+            destination_block = block_covering_cell(target_y, target_x)
+            if destination_block is None:
+                continue
+            if downstream_prefers_factory and destination_block.is_factory:
+                continue
+            if destination_block.block_ID == BLOCK_ID_overflow_gate:
+                if not overflow_gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x):
                     continue
 
-                edge_flow, rotation, strength = edge
-                destination = node_id(target_y, target_x)
-                side_capacity += float(edge_flow)
-                add_capacity_edge(
-                    side_node,
-                    destination,
-                    float(edge_flow),
-                    rotation,
-                    max(strength - 1 - overflow_strength_penalty, 0),
-                    (source, destination),
-                )
+            edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
+            if edge is None:
+                continue
 
-            side_overflow_capacity = min(side_capacity, max(0.0, incoming_capacity - preferred_capacity))
-            if side_overflow_capacity > 1e-12:
-                capacity[source][side_node] += side_overflow_capacity
+            edge_flow, rotation, strength = edge
+            destination = node_id(target_y, target_x)
+            side_capacity += float(edge_flow)
+            add_capacity_edge(
+                side_node,
+                destination,
+                float(edge_flow),
+                rotation,
+                max(strength - 1 - overflow_strength_penalty, 0),
+                (source, destination),
+            )
+
+        side_overflow_capacity = min(side_capacity, max(0.0, incoming_capacity - preferred_capacity))
+        if side_overflow_capacity > 1e-12:
+            capacity[source][side_node] += side_overflow_capacity
 
     return capacity, metadata, edge_aliases
 
@@ -1071,19 +1410,14 @@ def edmonds_karp_maxflow(capacity, source: int, sink: int):
 
 
 def find_first_block(block_id: int) -> tuple[int, int]:
-    for y in range(GRID_H):
-        for x in range(GRID_W):
-            if foot_print_map[y][x].block_ID == block_id:
-                return (y, x)
+    positions = positions_for_block(block_id)
+    if positions:
+        return positions[0]
     raise ValueError(f"Block {block_id} not found")
 
 
 def find_all_blocks(block_id: int) -> List[tuple[int, int]]:
-    blocks: List[tuple[int, int]] = []
-    for y in range(GRID_H):
-        for x in range(GRID_W):
-            if foot_print_map[y][x].block_ID == block_id:
-                blocks.append((y, x))
+    blocks = positions_for_block(block_id)
     if not blocks:
         raise ValueError(f"Block {block_id} not found")
     return blocks
@@ -1111,66 +1445,61 @@ def write_actual_flow(item_id: int, capacity, residual, metadata, edge_aliases, 
 
 def merge_flow_maps(target_flow: List[List[List[Out_going_edge]]], added_flow: List[List[List[Out_going_edge]]]) -> None:
     for item_id, item_grid in enumerate(added_flow):
-        for y, row in enumerate(item_grid):
-            for x, edge in enumerate(row):
-                for ny, nx, flow, rotation, strength in iter_edge_flows(edge):
-                    target_flow[item_id][y][x].add_flow_destination(ny, nx, flow, rotation, strength)
+        for y, x, edge in iter_non_empty_edges(item_grid):
+            for ny, nx, flow, rotation, strength in iter_edge_flows(edge):
+                target_flow[item_id][y][x].add_flow_destination(ny, nx, flow, rotation, strength)
 
 
 def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_going_edge]]]) -> None:
     for item_id, item_grid in enumerate(actual_flow):
-        for gate_y in range(GRID_H):
-            for gate_x in range(GRID_W):
-                if foot_print_map[gate_y][gate_x].block_ID != BLOCK_ID_overflow_gate:
-                    continue
+        incoming_by_gate: dict[tuple[int, int], list[tuple[int, int, float]]] = defaultdict(list)
+        for source_y, source_x, edge in iter_non_empty_edges(item_grid):
+            for target_y, target_x, flow, _rotation, _strength in list(iter_edge_flows(edge)):
+                if flow > 1e-12 and foot_print_map[target_y][target_x].block_ID == BLOCK_ID_overflow_gate:
+                    incoming_by_gate[(target_y, target_x)].append((source_y, source_x, flow))
 
-                incoming_flows: list[tuple[int, int, float]] = []
-                for source_y, row in enumerate(item_grid):
-                    for source_x, edge in enumerate(row):
-                        for target_y, target_x, flow, _rotation, _strength in list(iter_edge_flows(edge)):
-                            if (target_y, target_x) == (gate_y, gate_x) and flow > 1e-12:
-                                incoming_flows.append((source_y, source_x, flow))
+        for gate_y, gate_x in positions_for_block(BLOCK_ID_overflow_gate):
+            gate_edge = item_grid[gate_y][gate_x]
+            if not gate_edge.flow_destinations:
+                continue
 
-                gate_edge = item_grid[gate_y][gate_x]
-                if not gate_edge.flow_destinations:
-                    continue
-
-                rebuilt_flows: list[tuple[int, int, float, int, int]] = []
-                for target_y, target_x, flow, rotation, strength in list(gate_edge.flow_destinations):
-                    if strength <= 0:
-                        rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
-                        continue
-
-                    overflow_supported = 0.0
-                    direct_supported = 0.0
-                    for source_y, source_x, incoming_flow in incoming_flows:
-                        if (target_y, target_x) not in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
-                            continue
-
-                        source_block = block_covering_cell(source_y, source_x)
-                        if source_block is None:
-                            continue
-
-                        if source_block.block_ID == BLOCK_ID_overflow_gate:
-                            overflow_supported += incoming_flow
-                        else:
-                            direct_supported += incoming_flow
-
-                    if overflow_supported > 1e-12 and direct_supported > 1e-12:
-                        overflow_part = min(flow, overflow_supported)
-                        direct_part = max(0.0, flow - overflow_part)
-
-                        if direct_part > 1e-12:
-                            rebuilt_flows.append((target_y, target_x, direct_part, rotation, strength))
-                        if overflow_part > 1e-12:
-                            rebuilt_flows.append((target_y, target_x, overflow_part, rotation, max(strength - 1, 0)))
-                        continue
-
+            incoming_flows = incoming_by_gate.get((gate_y, gate_x), [])
+            rebuilt_flows: list[tuple[int, int, float, int, int]] = []
+            for target_y, target_x, flow, rotation, strength in list(gate_edge.flow_destinations):
+                if strength <= 0:
                     rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+                    continue
 
-                gate_edge.flow_destinations = []
-                for target_y, target_x, flow, rotation, strength in rebuilt_flows:
-                    gate_edge.add_flow_destination(target_y, target_x, flow, rotation, strength)
+                overflow_supported = 0.0
+                direct_supported = 0.0
+                for source_y, source_x, incoming_flow in incoming_flows:
+                    if (target_y, target_x) not in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
+                        continue
+
+                    source_block = block_covering_cell(source_y, source_x)
+                    if source_block is None:
+                        continue
+
+                    if source_block.block_ID == BLOCK_ID_overflow_gate:
+                        overflow_supported += incoming_flow
+                    else:
+                        direct_supported += incoming_flow
+
+                if overflow_supported > 1e-12 and direct_supported > 1e-12:
+                    overflow_part = min(flow, overflow_supported)
+                    direct_part = max(0.0, flow - overflow_part)
+
+                    if direct_part > 1e-12:
+                        rebuilt_flows.append((target_y, target_x, direct_part, rotation, strength))
+                    if overflow_part > 1e-12:
+                        rebuilt_flows.append((target_y, target_x, overflow_part, rotation, max(strength - 1, 0)))
+                    continue
+
+                rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+
+            gate_edge.flow_destinations = []
+            for target_y, target_x, flow, rotation, strength in rebuilt_flows:
+                gate_edge.add_flow_destination(target_y, target_x, flow, rotation, strength)
 
 def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dict[int, float], sink_nodes: set[int], item_id: int, actual_flow: List[List[List[Out_going_edge]]]) -> dict[int, float]:
     delivered_to_sinks: dict[int, float] = defaultdict(float)
@@ -1212,8 +1541,14 @@ def run_component_grouped_sink_maxflow(
     sink_groups: list[tuple[set[int], float]],
     item_id: int,
     actual_flow: List[List[List[Out_going_edge]]],
-) -> list[float]:
+) -> tuple[list[float], object]:
     delivered_by_group = [0.0 for _ in sink_groups]
+    remaining_capacity = defaultdict(lambda: defaultdict(float))
+
+    for u, edges in capacity.items():
+        for v, edge_flow in edges.items():
+            if edge_flow > 1e-12:
+                remaining_capacity[u][v] += edge_flow
 
     for component in capacity_components(capacity):
         component_sources = {node: supply for node, supply in source_supplies.items() if supply > 1e-12 and node in component}
@@ -1248,11 +1583,16 @@ def run_component_grouped_sink_maxflow(
         _, component_residual = edmonds_karp_maxflow(component_capacity, super_source, super_sink)
         write_actual_flow(item_id, component_capacity, component_residual, metadata, edge_aliases, actual_flow)
 
+        for u in component:
+            for v, edge_flow in capacity[u].items():
+                if v in component and edge_flow > 1e-12:
+                    remaining_capacity[u][v] = component_residual[u][v]
+
         for offset, (group_index, _group_nodes, _group_capacity) in enumerate(component_groups):
             group_sink = next_virtual_node + offset
             delivered_by_group[group_index] += component_capacity[group_sink][super_sink] - component_residual[group_sink][super_sink]
 
-    return delivered_by_group
+    return delivered_by_group, remaining_capacity
 
 
 def graphite_void_reachability(capacity, void_nodes: list[int]) -> set[int]:
@@ -1281,9 +1621,13 @@ def press_exit_edges_to_reachable_void(
     graphite_reachable_to_void: set[int],
 ) -> list[tuple[int, int]]:
     press_nodes = set(block_nodes(press_block))
+    reachability_cache: dict[int, bool] = {}
 
     def reaches_void_without_reentering_press(start_node: int) -> bool:
+        if start_node in reachability_cache:
+            return reachability_cache[start_node]
         if start_node not in graphite_reachable_to_void:
+            reachability_cache[start_node] = False
             return False
         queue = deque([start_node])
         seen = {start_node}
@@ -1295,6 +1639,7 @@ def press_exit_edges_to_reachable_void(
                 y, x = pos_from_node_id(node)
                 block = block_covering_cell(y, x)
                 if block is not None and block.block_ID == BLOCK_ID_item_void:
+                    reachability_cache[start_node] = True
                     return True
                 if block is not None and block.is_factory:
                     continue
@@ -1303,6 +1648,7 @@ def press_exit_edges_to_reachable_void(
                     continue
                 seen.add(neighbor)
                 queue.append(neighbor)
+        reachability_cache[start_node] = False
         return False
 
     exit_edges: list[tuple[int, int]] = []
@@ -1374,24 +1720,9 @@ def estimate_press_graphite_delivery(
 def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     actual_flow: List[List[List[Out_going_edge]]] = create_empty_flow_map()
 
-    source_positions = [
-        (y, x)
-        for y in range(GRID_H)
-        for x in range(GRID_W)
-        if foot_print_map[y][x].block_ID == BLOCK_ID_item_source
-    ]
-    press_positions = [
-        (y, x)
-        for y in range(GRID_H)
-        for x in range(GRID_W)
-        if foot_print_map[y][x].block_ID == BLOCK_ID_graph_press
-    ]
-    void_positions = [
-        (y, x)
-        for y in range(GRID_H)
-        for x in range(GRID_W)
-        if foot_print_map[y][x].block_ID == BLOCK_ID_item_void
-    ]
+    source_positions = positions_for_block(BLOCK_ID_item_source)
+    press_positions = positions_for_block(BLOCK_ID_graph_press)
+    void_positions = positions_for_block(BLOCK_ID_item_void)
 
     if not source_positions:
         return actual_flow
@@ -1424,23 +1755,18 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
             source_supplies_by_item: dict[int, dict[int, float]] = defaultdict(dict)
             items_with_non_void_consumers: set[int] = set()
 
-            for y in range(GRID_H):
-                for x in range(GRID_W):
-                    block = foot_print_map[y][x]
-                    if block.block_ID == -1:
-                        continue
+            for (y, x), block in iter_placed_blocks(foot_print_map):
+                if block.block_ID == BLOCK_ID_item_source:
+                    for item_id, amount in block.outputs:
+                        source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
+                    continue
 
-                    if block.block_ID == BLOCK_ID_item_source:
-                        for item_id, amount in block.outputs:
-                            source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
-                        continue
+                if block.block_ID == BLOCK_ID_item_void:
+                    continue
 
-                    if block.block_ID == BLOCK_ID_item_void:
-                        continue
-
-                    if block.is_factory:
-                        for item_id, _amount in block.inputs:
-                            items_with_non_void_consumers.add(item_id)
+                if block.is_factory:
+                    for item_id, _amount in block.inputs:
+                        items_with_non_void_consumers.add(item_id)
 
             for item_id, source_supplies in source_supplies_by_item.items():
                 if item_id in (ITEM_ID_coal, ITEM_ID_graphite):
@@ -1501,7 +1827,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         (set(press_nodes), coal_required_by_press[index])
         for index, press_nodes in enumerate(press_node_groups)
     ]
-    coal_delivered_by_press = run_component_grouped_sink_maxflow(
+    coal_delivered_by_press, remaining_coal_capacity = run_component_grouped_sink_maxflow(
         coal_capacity,
         coal_metadata,
         coal_edge_aliases,
@@ -1517,7 +1843,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         if remaining_coal_supply > 1e-12:
             remaining_coal_flow = create_empty_flow_map()
             run_component_maxflow(
-                coal_capacity,
+                remaining_coal_capacity,
                 coal_metadata,
                 coal_edge_aliases,
                 {node_id(source_y, source_x): remaining_coal_supply},
@@ -1592,23 +1918,18 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         source_supplies_by_item: dict[int, dict[int, float]] = defaultdict(dict)
         items_with_non_void_consumers: set[int] = set()
 
-        for y in range(GRID_H):
-            for x in range(GRID_W):
-                block = foot_print_map[y][x]
-                if block.block_ID == -1:
-                    continue
+        for (y, x), block in iter_placed_blocks(foot_print_map):
+            if block.block_ID == BLOCK_ID_item_source:
+                for item_id, amount in block.outputs:
+                    source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
+                continue
 
-                if block.block_ID == BLOCK_ID_item_source:
-                    for item_id, amount in block.outputs:
-                        source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
-                    continue
+            if block.block_ID == BLOCK_ID_item_void:
+                continue
 
-                if block.block_ID == BLOCK_ID_item_void:
-                    continue
-
-                if block.is_factory:
-                    for item_id, _amount in block.inputs:
-                        items_with_non_void_consumers.add(item_id)
+            if block.is_factory:
+                for item_id, _amount in block.inputs:
+                    items_with_non_void_consumers.add(item_id)
 
         for item_id, source_supplies in source_supplies_by_item.items():
             if item_id in (ITEM_ID_coal, ITEM_ID_graphite):
@@ -1641,7 +1962,8 @@ def setup_default_demo() -> None:
 
 def load_test_case(path: str) -> dict | list[dict]:
     with open(path, "r", encoding="utf-8") as test_case_file:
-        return json.load(test_case_file)
+            return json.load(test_case_file)
+
 
 
 def load_test_cases(path: str) -> list[dict]:
@@ -1671,17 +1993,16 @@ def apply_test_case(test_case: dict) -> None:
 def flow_to_records(flow_map: List[List[List[Out_going_edge]]], precision: int = 9) -> list[dict]:
     records: list[dict] = []
     for item_id, item_grid in enumerate(flow_map):
-        for y, row in enumerate(item_grid):
-            for x, edge in enumerate(row):
-                for ny, nx, flow, rotation, strength in sorted(iter_edge_flows(edge)):
-                    records.append({
-                        "item_id": item_id,
-                        "from": [y, x],
-                        "to": [ny, nx],
-                        "flow": round(float(flow), precision),
-                        "rotation": rotation,
-                        "strength": strength,
-                    })
+        for y, x, edge in iter_non_empty_edges(item_grid):
+            for ny, nx, flow, rotation, strength in sorted(iter_edge_flows(edge)):
+                records.append({
+                    "item_id": item_id,
+                    "from": [y, x],
+                    "to": [ny, nx],
+                    "flow": round(float(flow), precision),
+                    "rotation": rotation,
+                    "strength": strength,
+                })
     records.sort(key=lambda record: (
         record["item_id"],
         record["from"][0],
