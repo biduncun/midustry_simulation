@@ -2,7 +2,7 @@ import simulation_core as sc
 
 
 def main() -> None:
-    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/TEST_conveyor.json"
+    path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/TEST_bridge.json"
     test_case_path = path
     def ascii_flow_with_strength(connection_map) -> str:
         lines: list[str] = []

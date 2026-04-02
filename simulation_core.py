@@ -27,6 +27,8 @@ ROTATION_UP = 1
 ROTATION_LEFT = 2
 ROTATION_RIGHT = 3
 
+ROTATION_CHANGE = [[-1,0],[1,0],[0,-1],[0,1]]
+
 GRID_W = 8
 GRID_H = 8
 
@@ -138,6 +140,28 @@ def reset_state() -> None:
     liquids_out = create_empty_flow_map()
     test = [[[0 for _ in range(GRID_W)] for _ in range(GRID_H)] for _ in range(21)]
 
+def clear_connection_map(connection_map: List[List[List[Out_going_edge]]]) -> None:
+    for item_id in range(len(connection_map)):
+        for y in range(GRID_H):
+            for x in range(GRID_W):
+                connection_map[item_id][y][x] = Out_going_edge()
+
+
+def rebuild_item_connection_maps(
+    foot_print_map: List[List[Block]],
+    connection_map_in_item: List[List[List[Out_going_edge]]],
+    connection_map_out_item: List[List[List[Out_going_edge]]],
+) -> None:
+    clear_connection_map(connection_map_in_item)
+    clear_connection_map(connection_map_out_item)
+
+    for y in range(GRID_H):
+        for x in range(GRID_W):
+            block = foot_print_map[y][x]
+            if block.block_ID == -1:
+                continue
+            create_connection_map_per_block(block, connection_map_in_item, connection_map_out_item)
+
 def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_print_map: List[List[Block]], items_in: List[List[List[Out_going_edge]]], items_out: List[List[List[Out_going_edge]]]):
     b = Block()
     b.block_ID = block_ID
@@ -177,10 +201,15 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.is_factory = False
         b.can_be_unloaded = False
         b.inputs = [(1, 10000.0),(2, 10000.0),(3, 10000.0),(4, 10000.0),(5, 10000.0),(6, 10000.0),(7, 10000.0),(8, 10000.0),(9, 10000.0),(10, 10000.0),(11, 10000.0),(12, 10000.0),(13, 10000.0),(14, 10000.0),(15, 10000.0),(16, 10000.0),(17, 10000.0),(18, 10000.0),(19, 10000.0),(20, 10000.0)]
-        
+
+    if block_ID == BLOCK_ID_bridge_conveyor:
+        b.size = 1
+        b.is_factory = False
+        b.can_be_unloaded = False
+        b.inputs = [(1, 11.0),(2, 11.0),(3, 11.0),(4, 11.0),(5, 11.0),(6, 11.0),(7, 11.0),(8, 11.0),(9, 11.0),(10, 11.0),(11, 11.0),(12, 11.0),(13, 11.0),(14, 11.0),(15, 11.0),(16, 11.0),(17, 11.0),(18, 11.0),(19, 11.0),(20, 11.0)]
     foot_print_map[y][x] = b
 
-    create_connection_map_per_block(b, items_in, items_out)
+    rebuild_item_connection_maps(foot_print_map, items_in, items_out)
 
 
 
@@ -318,6 +347,92 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
             connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
         
+    if b.block_ID == BLOCK_ID_bridge_conveyor:
+        if b.config > 0:
+            y = b.position[0]
+            x = b.position[1]
+            step_y, step_x = ROTATION_CHANGE[b.rotation]
+            distance = min(b.config, 4)
+            to_y = y + step_y * distance
+            to_x = x + step_x * distance
+
+            bridge_input_sources: list[tuple[int, int, int]] = []
+            for source_y, source_x, source_rotation in (
+                (y, x - 1, ROTATION_RIGHT),
+                (y - 1, x, ROTATION_UP),
+                (y, x + 1, ROTATION_LEFT),
+                (y + 1, x, ROTATION_DOWN),
+            ):
+                if not (0 <= source_x < GRID_W and 0 <= source_y < GRID_H):
+                    continue
+
+                source_block = block_covering_cell(source_y, source_x)
+                if source_block is not None and source_block.block_ID != BLOCK_ID_bridge_conveyor:
+                    bridge_input_sources.append((source_y, source_x, source_rotation))
+                    continue
+                if source_block is not None:
+                    continue
+
+                far_y = source_y + (source_y - y)
+                far_x = source_x + (source_x - x)
+                if not (0 <= far_x < GRID_W and 0 <= far_y < GRID_H):
+                    continue
+
+                far_block = block_covering_cell(far_y, far_x)
+                if far_block is not None and far_block.block_ID != BLOCK_ID_bridge_conveyor:
+                    bridge_input_sources.append((far_y, far_x, source_rotation))
+
+            for item_id, amount in b.inputs:
+                for source_y, source_x, source_rotation in bridge_input_sources:
+                    connection_map_in_item[item_id][y][x].add_destination(source_y, source_x, amount, source_rotation, 2)
+
+            if 0 <= to_x < GRID_W and 0 <= to_y < GRID_H and foot_print_map[to_y][to_x].block_ID == BLOCK_ID_bridge_conveyor:
+                for item_id, amount in b.inputs:
+                    connection_map_out_item[item_id][y][x].add_destination(to_y, to_x, amount, b.rotation, 2)
+            else:
+                rotation_by_delta = {
+                    (-1, 0): ROTATION_DOWN,
+                    (1, 0): ROTATION_UP,
+                    (0, -1): ROTATION_LEFT,
+                    (0, 1): ROTATION_RIGHT,
+                }
+                terminal_outputs: list[tuple[int, int, int]] = []
+                for delta_y, delta_x in ((step_y, step_x), (-step_x, step_y), (step_x, -step_y)):
+                    target_y = y + delta_y
+                    target_x = x + delta_x
+                    if not (0 <= target_x < GRID_W and 0 <= target_y < GRID_H):
+                        continue
+
+                    target_rotation = rotation_by_delta[(delta_y, delta_x)]
+                    if block_covering_cell(target_y, target_x) is None:
+                        continue
+                    terminal_outputs.append((target_y, target_x, target_rotation))
+
+                if terminal_outputs:
+                    incoming_bridge_count = 0
+                    for other_y in range(GRID_H):
+                        for other_x in range(GRID_W):
+                            if (other_y, other_x) == (y, x):
+                                continue
+                            other_block = foot_print_map[other_y][other_x]
+                            if other_block.block_ID != BLOCK_ID_bridge_conveyor or other_block.config <= 0:
+                                continue
+
+                            other_step_y, other_step_x = ROTATION_CHANGE[other_block.rotation]
+                            other_distance = min(other_block.config, 4)
+                            if (
+                                other_y + other_step_y * other_distance == y
+                                and other_x + other_step_x * other_distance == x
+                            ):
+                                incoming_bridge_count += 1
+
+                    output_count = len(terminal_outputs)
+                    for item_id, amount in b.inputs:
+                        terminal_output_amount = min(55.0, amount * max(1, incoming_bridge_count))
+                        shared_amount = terminal_output_amount / output_count
+                        for target_y, target_x, target_rotation in terminal_outputs:
+                            connection_map_out_item[item_id][y][x].add_destination(target_y, target_x, shared_amount, target_rotation, 2)
+
 
 
     if b.block_ID == BLOCK_ID_item_source:
@@ -374,7 +489,15 @@ def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
                     footprint_ascii[y][x] =  " >"
                 elif block.rotation == ROTATION_LEFT:
                     footprint_ascii[y][x] =  " <"
-                    
+            if block.block_ID == BLOCK_ID_bridge_conveyor:
+                if block.rotation == ROTATION_DOWN: 
+                    footprint_ascii[y][x] =  "v"+str(block.config)
+                elif block.rotation == ROTATION_UP:
+                    footprint_ascii[y][x] =  "^"+str(block.config)
+                elif block.rotation == ROTATION_RIGHT:
+                    footprint_ascii[y][x] =  ">"+str(block.config)
+                elif block.rotation == ROTATION_LEFT:
+                    footprint_ascii[y][x] =  "<"+str(block.config)
             if block.size == 2:
                 for dy in (0, -1):
                     for dx in (0, 1):
@@ -756,7 +879,12 @@ def build_capacity_graph_for_item(item_id: int):
                         continue
                     if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, ny, nx, y, x):
                         continue
-                    if destination_block.block_ID != BLOCK_ID_item_source and source_block is not destination_block and has_destination(items_in[item_id][ny][nx], y, x):
+                    if (
+                        destination_block.block_ID != BLOCK_ID_item_source
+                        and source_block is not destination_block
+                        and has_destination(items_in[item_id][ny][nx], y, x)
+                        and (source_block is None or source_block.block_ID != BLOCK_ID_bridge_conveyor)
+                    ):
                         continue
                     destination = node_id(ny, nx)
                     add_capacity_edge(source, destination, float(edge_flow), rotation, strength)
@@ -777,6 +905,8 @@ def build_capacity_graph_for_item(item_id: int):
                         conveyor_destination = conveyor_output_cell(source_block)
                         if conveyor_destination != (y, x):
                             continue
+                    if source_block is not None and source_block.block_ID == BLOCK_ID_bridge_conveyor:
+                        continue
                     if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
                         continue
                     if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, y, x, ny, nx):
@@ -1269,6 +1399,67 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     press_blocks = [foot_print_map[press_y][press_x] for press_y, press_x in press_positions]
     press_node_groups = [block_nodes(press_block) for press_block in press_blocks]
     void_nodes = [node_id(void_y, void_x) for void_y, void_x in void_positions]
+
+    coal_source_supplies: dict[int, float] = {}
+    for source_y, source_x in source_positions:
+        for output_item_id, amount in foot_print_map[source_y][source_x].outputs:
+            if output_item_id == ITEM_ID_coal:
+                coal_source_supplies[node_id(source_y, source_x)] = float(amount)
+                break
+
+    if not press_blocks:
+        if void_nodes and coal_source_supplies:
+            coal_capacity, coal_metadata, coal_edge_aliases = build_capacity_graph_for_item(ITEM_ID_coal)
+            run_component_maxflow(
+                coal_capacity,
+                coal_metadata,
+                coal_edge_aliases,
+                coal_source_supplies,
+                set(void_nodes),
+                ITEM_ID_coal,
+                actual_flow,
+            )
+
+        if void_nodes:
+            source_supplies_by_item: dict[int, dict[int, float]] = defaultdict(dict)
+            items_with_non_void_consumers: set[int] = set()
+
+            for y in range(GRID_H):
+                for x in range(GRID_W):
+                    block = foot_print_map[y][x]
+                    if block.block_ID == -1:
+                        continue
+
+                    if block.block_ID == BLOCK_ID_item_source:
+                        for item_id, amount in block.outputs:
+                            source_supplies_by_item[item_id][node_id(y, x)] = float(amount)
+                        continue
+
+                    if block.block_ID == BLOCK_ID_item_void:
+                        continue
+
+                    if block.is_factory:
+                        for item_id, _amount in block.inputs:
+                            items_with_non_void_consumers.add(item_id)
+
+            for item_id, source_supplies in source_supplies_by_item.items():
+                if item_id in (ITEM_ID_coal, ITEM_ID_graphite):
+                    continue
+                if item_id in items_with_non_void_consumers:
+                    continue
+
+                capacity, metadata, edge_aliases = build_capacity_graph_for_item(item_id)
+                run_component_maxflow(
+                    capacity,
+                    metadata,
+                    edge_aliases,
+                    source_supplies,
+                    set(void_nodes),
+                    item_id,
+                    actual_flow,
+                )
+
+        return actual_flow
 
     coal_supply = 0.0
     source_y, source_x = source_positions[0]
