@@ -55,10 +55,43 @@ foot_print_map:List[List[Block]] =  [[Block() for _ in range(GRID_W)] for _ in r
 class Out_going_edge:
     def __init__(self):
         # where the edge goes to, the amount of items that can be sent, and the strength of connection
-        self.destinations: dict[tuple[int, int], tuple[float, int ,int]] = {}
+        self.destinations: dict[tuple[int, int], list[tuple[float, int, int]]] = {}
+        self.flow_destinations: list[tuple[int, int, float, int, int]] = []
 
     def add_destination(self, x: int, y: int, flow: float,flow_rotation: int, conncection_streght: int):
-        self.destinations[(x, y)] = (flow, flow_rotation, conncection_streght)
+        self.destinations.setdefault((x, y), []).append((flow, flow_rotation, conncection_streght))
+
+    def add_flow_destination(self, x: int, y: int, flow: float, flow_rotation: int, connection_strength: int):
+        for index, (existing_x, existing_y, existing_flow, existing_rotation, existing_strength) in enumerate(self.flow_destinations):
+            if (existing_x, existing_y, existing_rotation, existing_strength) == (x, y, flow_rotation, connection_strength):
+                self.flow_destinations[index] = (x, y, existing_flow + flow, flow_rotation, connection_strength)
+                return
+        self.flow_destinations.append((x, y, flow, flow_rotation, connection_strength))
+
+
+def iter_edge_flows(edge: Out_going_edge):
+    if edge.flow_destinations:
+        return iter(edge.flow_destinations)
+    return (
+        (ny, nx, flow, flow_rotation, strength)
+        for (ny, nx), entries in edge.destinations.items()
+        for flow, flow_rotation, strength in entries
+    )
+
+
+def has_destination(edge: Out_going_edge, y: int, x: int) -> bool:
+    return (y, x) in edge.destinations
+
+
+def get_destination_entries(edge: Out_going_edge, y: int, x: int) -> list[tuple[float, int, int]]:
+    return edge.destinations.get((y, x), [])
+
+
+def get_best_destination_entry(edge: Out_going_edge, y: int, x: int) -> tuple[float, int, int] | None:
+    entries = get_destination_entries(edge, y, x)
+    if not entries:
+        return None
+    return max(entries, key=lambda entry: (entry[2], entry[0], entry[1]))
 
 
 
@@ -366,10 +399,11 @@ def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
         for y, row in enumerate(item_grid):
             for x, edge in enumerate(row):
                 if not edge.destinations:
-                    continue
+                    if not edge.flow_destinations:
+                        continue
                 destinations = ", ".join(
                     f"({dy},{dx}) {ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g}"
-                    for (dy, dx), (flow, flow_rotation, _strength) in sorted(edge.destinations.items())
+                    for dy, dx, flow, flow_rotation, _strength in sorted(iter_edge_flows(edge))
                 )
                 item_lines.append(f"  ({y},{x}) -> {destinations}")
         if item_lines:
@@ -452,7 +486,7 @@ def overflow_gate_destinations(item_id: int, gate_y: int, gate_x: int, incoming_
             return False
         if block_covering_cell(target_y, target_x) is None:
             return False
-        return (gate_y, gate_x) in items_in[item_id][target_y][target_x].destinations
+        return has_destination(items_in[item_id][target_y][target_x], gate_y, gate_x)
 
     destinations: list[tuple[int, int]] = []
     if is_valid_destination(*straight):
@@ -480,7 +514,7 @@ def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: se
         if source_block is None:
             continue
 
-        edge = items_in[item_id][gate_y][gate_x].destinations.get((incoming_y, incoming_x))
+        edge = get_best_destination_entry(items_in[item_id][gate_y][gate_x], incoming_y, incoming_x)
         if edge is None:
             continue
 
@@ -533,6 +567,27 @@ def overflow_gate_ordered_destinations(item_id: int, gate_y: int, gate_x: int, s
     return overflow_gate_destinations(item_id, gate_y, gate_x, primary_input[0], primary_input[1])
 
 
+def overflow_gate_accepts_input_from(item_id: int, gate_y: int, gate_x: int, source_y: int, source_x: int) -> bool:
+    primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x)
+    if primary_input == (source_y, source_x):
+        return True
+
+    destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x)
+    if destinations and destinations[0] == (source_y, source_x):
+        return True
+
+    source_block = block_covering_cell(source_y, source_x)
+    if source_block is None or source_block.block_ID == BLOCK_ID_overflow_gate:
+        return False
+
+    for target_y, target_x in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
+        target_block = block_covering_cell(target_y, target_x)
+        if target_block is not None and target_block.block_ID != BLOCK_ID_overflow_gate:
+            return True
+
+    return False
+
+
 def overflow_gate_side_capacity_before_terminal(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> float:
     if seen is None:
         seen = set()
@@ -559,7 +614,7 @@ def overflow_gate_side_capacity_before_terminal(item_id: int, gate_y: int, gate_
         )
 
     for target_y, target_x in destinations[1:]:
-        edge = items_in[item_id][target_y][target_x].destinations.get((gate_y, gate_x))
+        edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
         if edge is None:
             continue
         edge_flow, _rotation, _strength = edge
@@ -583,7 +638,7 @@ def overflow_gate_preferred_capacity(item_id: int, gate_y: int, gate_x: int, see
         return 0.0
 
     preferred_target = destinations[0]
-    preferred_edge = items_in[item_id][preferred_target[0]][preferred_target[1]].destinations.get((gate_y, gate_x))
+    preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
     if preferred_edge is None:
         return 0.0
 
@@ -612,7 +667,7 @@ def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> f
         if source_block is None:
             continue
 
-        edge = items_in[item_id][gate_y][gate_x].destinations.get((incoming_y, incoming_x))
+        edge = get_best_destination_entry(items_in[item_id][gate_y][gate_x], incoming_y, incoming_x)
         if edge is None:
             continue
 
@@ -646,37 +701,74 @@ def build_capacity_graph_for_item(item_id: int):
     capacity = defaultdict(lambda: defaultdict(float))
     metadata: dict[tuple[int, int], tuple[int, int]] = {}
     edge_aliases: dict[tuple[int, int], tuple[int, int]] = {}
+    next_virtual_node = GRID_H * GRID_W
+
+    def add_capacity_edge(
+        source: int,
+        destination: int,
+        edge_flow: float,
+        rotation: int,
+        strength: int,
+        display_edge: tuple[int, int] | None = None,
+    ) -> None:
+        nonlocal next_virtual_node
+        if edge_flow <= 1e-12:
+            return
+
+        if display_edge is None:
+            display_edge = (source, destination)
+
+        existing_metadata = metadata.get((source, destination))
+        existing_display_edge = edge_aliases.get((source, destination), (source, destination))
+        if existing_metadata is None or (existing_metadata == (rotation, strength) and existing_display_edge == display_edge):
+            capacity[source][destination] = max(capacity[source][destination], edge_flow)
+            metadata[(source, destination)] = (rotation, strength)
+            if display_edge != (source, destination):
+                edge_aliases[(source, destination)] = display_edge
+            return
+
+        split_node = next_virtual_node
+        next_virtual_node += 1
+        capacity[source][split_node] += edge_flow
+        capacity[split_node][destination] += edge_flow
+        metadata[(split_node, destination)] = (rotation, strength)
+        edge_aliases[(split_node, destination)] = display_edge
 
     for y in range(GRID_H):
         for x in range(GRID_W):
             source = node_id(y, x)
 
-            for (ny, nx), (edge_flow, rotation, strength) in items_out[item_id][y][x].destinations.items():
+            for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_out[item_id][y][x]):
                 if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
                     source_block = block_covering_cell(y, x)
                     destination_block = block_covering_cell(ny, nx)
                     if destination_block is None:
                         continue
+                    if destination_block.is_factory and source_block is not destination_block:
+                        destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
+                        if not destination_consumes_item:
+                            continue
                     if source_block is not None and source_block.is_factory:
                         consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
                         if consumes_item and source_block is not destination_block:
                             continue
                     if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
                         continue
-                    if destination_block.block_ID == BLOCK_ID_overflow_gate:
-                        primary_input = overflow_gate_primary_input(item_id, ny, nx)
-                        if primary_input != (y, x):
-                            continue
-                    if destination_block.block_ID != BLOCK_ID_item_source and source_block is not destination_block and (y, x) not in items_in[item_id][ny][nx].destinations:
+                    if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, ny, nx, y, x):
+                        continue
+                    if destination_block.block_ID != BLOCK_ID_item_source and source_block is not destination_block and has_destination(items_in[item_id][ny][nx], y, x):
                         continue
                     destination = node_id(ny, nx)
-                    capacity[source][destination] += float(edge_flow)
-                    metadata[(source, destination)] = (rotation, strength)
+                    add_capacity_edge(source, destination, float(edge_flow), rotation, strength)
 
-            for (ny, nx), (edge_flow, rotation, strength) in items_in[item_id][y][x].destinations.items():
+            for ny, nx, edge_flow, rotation, strength in iter_edge_flows(items_in[item_id][y][x]):
                 if 0 <= ny < GRID_H and 0 <= nx < GRID_W:
                     source_block = block_covering_cell(ny, nx)
                     destination_block = block_covering_cell(y, x)
+                    if destination_block.is_factory and source_block is not destination_block:
+                        destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
+                        if not destination_consumes_item:
+                            continue
                     if source_block is not None and source_block.is_factory:
                         consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
                         if consumes_item and source_block is not destination_block:
@@ -687,15 +779,11 @@ def build_capacity_graph_for_item(item_id: int):
                             continue
                     if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
                         continue
-                    if destination_block.block_ID == BLOCK_ID_overflow_gate:
-                        primary_input = overflow_gate_primary_input(item_id, y, x)
-                        if primary_input != (ny, nx):
-                            continue
+                    if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, y, x, ny, nx):
+                        continue
                     source_from_neighbor = node_id(ny, nx)
-                    capacity[source_from_neighbor][source] += float(edge_flow)
-                    metadata[(source_from_neighbor, source)] = (rotation, strength)
+                    add_capacity_edge(source_from_neighbor, source, float(edge_flow), rotation, strength)
 
-    next_virtual_node = GRID_H * GRID_W
     for gate_y in range(GRID_H):
         for gate_x in range(GRID_W):
             gate_block = foot_print_map[gate_y][gate_x]
@@ -720,7 +808,7 @@ def build_capacity_graph_for_item(item_id: int):
                     downstream_primary_block = block_covering_cell(downstream_destinations[0][0], downstream_destinations[0][1])
                     downstream_prefers_factory = downstream_primary_block is not None and downstream_primary_block.is_factory
 
-            preferred_edge = items_in[item_id][preferred_target[0]][preferred_target[1]].destinations.get((gate_y, gate_x))
+            preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
             preferred_capacity = overflow_gate_preferred_capacity(item_id, gate_y, gate_x)
             incoming_capacity = overflow_gate_incoming_capacity(item_id, gate_y, gate_x)
             if preferred_edge is not None:
@@ -728,14 +816,17 @@ def build_capacity_graph_for_item(item_id: int):
 
                 if preferred_capacity > 1e-12:
                     if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
-                        target_primary_input = overflow_gate_primary_input(item_id, preferred_target[0], preferred_target[1])
-                        if target_primary_input != (gate_y, gate_x):
+                        if not overflow_gate_accepts_input_from(item_id, preferred_target[0], preferred_target[1], gate_y, gate_x):
                             preferred_capacity = 0.0
-                    if preferred_capacity <= 1e-12:
-                        continue
-                    destination = node_id(*preferred_target)
-                    capacity[source][destination] += preferred_capacity
-                    metadata[(source, destination)] = (rotation, max(strength - 1 - overflow_strength_penalty, 0))
+                    if preferred_capacity > 1e-12:
+                        destination = node_id(*preferred_target)
+                        add_capacity_edge(
+                            source,
+                            destination,
+                            preferred_capacity,
+                            rotation,
+                            max(strength - 1 - overflow_strength_penalty, 0),
+                        )
 
             if not fallback_targets:
                 continue
@@ -751,20 +842,24 @@ def build_capacity_graph_for_item(item_id: int):
                 if downstream_prefers_factory and destination_block.is_factory:
                     continue
                 if destination_block.block_ID == BLOCK_ID_overflow_gate:
-                    target_primary_input = overflow_gate_primary_input(item_id, target_y, target_x)
-                    if target_primary_input != (gate_y, gate_x):
+                    if not overflow_gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x):
                         continue
 
-                edge = items_in[item_id][target_y][target_x].destinations.get((gate_y, gate_x))
+                edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
                 if edge is None:
                     continue
 
                 edge_flow, rotation, strength = edge
                 destination = node_id(target_y, target_x)
                 side_capacity += float(edge_flow)
-                capacity[side_node][destination] += float(edge_flow)
-                metadata[(side_node, destination)] = (rotation, max(strength - 1 - overflow_strength_penalty, 0))
-                edge_aliases[(side_node, destination)] = (source, destination)
+                add_capacity_edge(
+                    side_node,
+                    destination,
+                    float(edge_flow),
+                    rotation,
+                    max(strength - 1 - overflow_strength_penalty, 0),
+                    (source, destination),
+                )
 
             side_overflow_capacity = min(side_capacity, max(0.0, incoming_capacity - preferred_capacity))
             if side_overflow_capacity > 1e-12:
@@ -881,18 +976,71 @@ def write_actual_flow(item_id: int, capacity, residual, metadata, edge_aliases, 
 
             y, x = pos_from_node_id(display_u)
             ny, nx = pos_from_node_id(display_v)
-            actual_flow[item_id][y][x].add_destination(ny, nx, used_flow, rotation, strength)
+            actual_flow[item_id][y][x].add_flow_destination(ny, nx, used_flow, rotation, strength)
 
 
 def merge_flow_maps(target_flow: List[List[List[Out_going_edge]]], added_flow: List[List[List[Out_going_edge]]]) -> None:
     for item_id, item_grid in enumerate(added_flow):
         for y, row in enumerate(item_grid):
             for x, edge in enumerate(row):
-                for (ny, nx), (flow, rotation, strength) in edge.destinations.items():
-                    existing = target_flow[item_id][y][x].destinations.get((ny, nx))
-                    if existing is not None:
-                        flow += existing[0]
-                    target_flow[item_id][y][x].add_destination(ny, nx, flow, rotation, strength)
+                for ny, nx, flow, rotation, strength in iter_edge_flows(edge):
+                    target_flow[item_id][y][x].add_flow_destination(ny, nx, flow, rotation, strength)
+
+
+def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_going_edge]]]) -> None:
+    for item_id, item_grid in enumerate(actual_flow):
+        for gate_y in range(GRID_H):
+            for gate_x in range(GRID_W):
+                if foot_print_map[gate_y][gate_x].block_ID != BLOCK_ID_overflow_gate:
+                    continue
+
+                incoming_flows: list[tuple[int, int, float]] = []
+                for source_y, row in enumerate(item_grid):
+                    for source_x, edge in enumerate(row):
+                        for target_y, target_x, flow, _rotation, _strength in list(iter_edge_flows(edge)):
+                            if (target_y, target_x) == (gate_y, gate_x) and flow > 1e-12:
+                                incoming_flows.append((source_y, source_x, flow))
+
+                gate_edge = item_grid[gate_y][gate_x]
+                if not gate_edge.flow_destinations:
+                    continue
+
+                rebuilt_flows: list[tuple[int, int, float, int, int]] = []
+                for target_y, target_x, flow, rotation, strength in list(gate_edge.flow_destinations):
+                    if strength <= 0:
+                        rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+                        continue
+
+                    overflow_supported = 0.0
+                    direct_supported = 0.0
+                    for source_y, source_x, incoming_flow in incoming_flows:
+                        if (target_y, target_x) not in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
+                            continue
+
+                        source_block = block_covering_cell(source_y, source_x)
+                        if source_block is None:
+                            continue
+
+                        if source_block.block_ID == BLOCK_ID_overflow_gate:
+                            overflow_supported += incoming_flow
+                        else:
+                            direct_supported += incoming_flow
+
+                    if overflow_supported > 1e-12 and direct_supported > 1e-12:
+                        overflow_part = min(flow, overflow_supported)
+                        direct_part = max(0.0, flow - overflow_part)
+
+                        if direct_part > 1e-12:
+                            rebuilt_flows.append((target_y, target_x, direct_part, rotation, strength))
+                        if overflow_part > 1e-12:
+                            rebuilt_flows.append((target_y, target_x, overflow_part, rotation, max(strength - 1, 0)))
+                        continue
+
+                    rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+
+                gate_edge.flow_destinations = []
+                for target_y, target_x, flow, rotation, strength in rebuilt_flows:
+                    gate_edge.add_flow_destination(target_y, target_x, flow, rotation, strength)
 
 def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dict[int, float], sink_nodes: set[int], item_id: int, actual_flow: List[List[List[Out_going_edge]]]) -> dict[int, float]:
     delivered_to_sinks: dict[int, float] = defaultdict(float)
@@ -924,6 +1072,173 @@ def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dic
             delivered_to_sinks[node] += component_capacity[node][super_sink] - component_residual[node][super_sink]
 
     return delivered_to_sinks
+
+
+def run_component_grouped_sink_maxflow(
+    capacity,
+    metadata,
+    edge_aliases,
+    source_supplies: dict[int, float],
+    sink_groups: list[tuple[set[int], float]],
+    item_id: int,
+    actual_flow: List[List[List[Out_going_edge]]],
+) -> list[float]:
+    delivered_by_group = [0.0 for _ in sink_groups]
+
+    for component in capacity_components(capacity):
+        component_sources = {node: supply for node, supply in source_supplies.items() if supply > 1e-12 and node in component}
+        component_groups = [
+            (group_index, component.intersection(group_nodes), group_capacity)
+            for group_index, (group_nodes, group_capacity) in enumerate(sink_groups)
+            if group_capacity > 1e-12 and component.intersection(group_nodes)
+        ]
+        if not component_sources or not component_groups:
+            continue
+
+        max_node = max(component | set(component_sources))
+        super_source = max_node + 1
+        next_virtual_node = super_source + 1
+        super_sink = next_virtual_node + len(component_groups)
+
+        component_capacity = defaultdict(lambda: defaultdict(float))
+        for u in component:
+            for v, edge_flow in capacity[u].items():
+                if v in component and edge_flow > 1e-12:
+                    component_capacity[u][v] += edge_flow
+
+        for node, supply in component_sources.items():
+            component_capacity[super_source][node] += supply
+
+        for offset, (group_index, group_nodes, group_capacity) in enumerate(component_groups):
+            group_sink = next_virtual_node + offset
+            for node in group_nodes:
+                component_capacity[node][group_sink] += 1e9
+            component_capacity[group_sink][super_sink] += group_capacity
+
+        _, component_residual = edmonds_karp_maxflow(component_capacity, super_source, super_sink)
+        write_actual_flow(item_id, component_capacity, component_residual, metadata, edge_aliases, actual_flow)
+
+        for offset, (group_index, _group_nodes, _group_capacity) in enumerate(component_groups):
+            group_sink = next_virtual_node + offset
+            delivered_by_group[group_index] += component_capacity[group_sink][super_sink] - component_residual[group_sink][super_sink]
+
+    return delivered_by_group
+
+
+def graphite_void_reachability(capacity, void_nodes: list[int]) -> set[int]:
+    reverse_capacity: dict[int, set[int]] = defaultdict(set)
+    for source, destinations in capacity.items():
+        for destination, edge_capacity in destinations.items():
+            if edge_capacity > 1e-12:
+                reverse_capacity[destination].add(source)
+
+    reachable_to_void: set[int] = set(void_nodes)
+    queue = deque(void_nodes)
+    while queue:
+        node = queue.popleft()
+        for predecessor in reverse_capacity.get(node, ()):
+            if predecessor in reachable_to_void:
+                continue
+            reachable_to_void.add(predecessor)
+            queue.append(predecessor)
+
+    return reachable_to_void
+
+
+def press_exit_edges_to_reachable_void(
+    press_block: Block,
+    graphite_capacity,
+    graphite_reachable_to_void: set[int],
+) -> list[tuple[int, int]]:
+    press_nodes = set(block_nodes(press_block))
+
+    def reaches_void_without_reentering_press(start_node: int) -> bool:
+        if start_node not in graphite_reachable_to_void:
+            return False
+        queue = deque([start_node])
+        seen = {start_node}
+        while queue:
+            node = queue.popleft()
+            if node in press_nodes:
+                continue
+            if node < GRID_H * GRID_W:
+                y, x = pos_from_node_id(node)
+                block = block_covering_cell(y, x)
+                if block is not None and block.block_ID == BLOCK_ID_item_void:
+                    return True
+                if block is not None and block.is_factory:
+                    continue
+            for neighbor, edge_flow in graphite_capacity[node].items():
+                if edge_flow <= 1e-12 or neighbor in seen or neighbor in press_nodes:
+                    continue
+                seen.add(neighbor)
+                queue.append(neighbor)
+        return False
+
+    exit_edges: list[tuple[int, int]] = []
+    for press_node in press_nodes:
+        for neighbor in graphite_capacity[press_node]:
+            if neighbor in press_nodes or neighbor not in graphite_reachable_to_void:
+                continue
+            if neighbor < GRID_H * GRID_W:
+                neighbor_y, neighbor_x = pos_from_node_id(neighbor)
+                neighbor_block = block_covering_cell(neighbor_y, neighbor_x)
+                if neighbor_block is not None and neighbor_block.is_factory and neighbor_block is not press_block:
+                    continue
+            if not reaches_void_without_reentering_press(neighbor):
+                continue
+            exit_edges.append((press_node, neighbor))
+    return exit_edges
+
+
+def estimate_press_graphite_delivery(
+    press_block: Block,
+    graphite_capacity,
+    graphite_metadata,
+    graphite_edge_aliases,
+    graphite_reachable_to_void: set[int],
+    void_nodes: list[int],
+) -> float:
+    exit_edges = press_exit_edges_to_reachable_void(press_block, graphite_capacity, graphite_reachable_to_void)
+    if not exit_edges:
+        return 0.0
+
+    graphite_output = 0.0
+    for output_item_id, amount in press_block.outputs:
+        if output_item_id == ITEM_ID_graphite:
+            graphite_output = float(amount)
+            break
+    if graphite_output <= 1e-12:
+        return 0.0
+
+    capped_capacity = defaultdict(lambda: defaultdict(float))
+    for u, destinations in graphite_capacity.items():
+        for v, edge_flow in destinations.items():
+            capped_capacity[u][v] += edge_flow
+
+    exit_capacity = graphite_output / len(exit_edges)
+    for press_node, sink_node in exit_edges:
+        capped_capacity[press_node][sink_node] = exit_capacity
+
+    press_sources: dict[int, float] = {}
+    cycle_nodes = size2_block_cycle_nodes(press_block)
+    cycle_index = {node: index for index, node in enumerate(cycle_nodes)}
+    share = graphite_output / len(exit_edges)
+    for exit_node, _sink_node in exit_edges:
+        predecessor = cycle_nodes[(cycle_index[exit_node] - 1) % len(cycle_nodes)]
+        press_sources[predecessor] = press_sources.get(predecessor, 0.0) + share
+
+    probe_flow = create_empty_flow_map()
+    delivered = run_component_maxflow(
+        capped_capacity,
+        graphite_metadata,
+        graphite_edge_aliases,
+        press_sources,
+        set(void_nodes),
+        ITEM_ID_graphite,
+        probe_flow,
+    )
+    return sum(delivered.values())
 
 
 def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
@@ -962,35 +1277,50 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
             coal_supply = float(amount)
             break
 
+    graphite_capacity, graphite_metadata, graphite_edge_aliases = build_capacity_graph_for_item(ITEM_ID_graphite)
+    graphite_reachable_to_void = graphite_void_reachability(graphite_capacity, void_nodes)
+
     coal_capacity, coal_metadata, coal_edge_aliases = build_capacity_graph_for_item(ITEM_ID_coal)
-    coal_to_press_by_node = run_component_maxflow(
+    coal_required_by_press: list[float] = []
+    for press_block in press_blocks:
+        graphite_deliverable = estimate_press_graphite_delivery(
+            press_block,
+            graphite_capacity,
+            graphite_metadata,
+            graphite_edge_aliases,
+            graphite_reachable_to_void,
+            void_nodes,
+        )
+        coal_required = 0.0
+        graphite_output = 0.0
+        for input_item_id, amount in press_block.inputs:
+            if input_item_id == ITEM_ID_coal:
+                coal_required = float(amount)
+                break
+        for output_item_id, amount in press_block.outputs:
+            if output_item_id == ITEM_ID_graphite:
+                graphite_output = float(amount)
+                break
+        if coal_required > 1e-12 and graphite_output > 1e-12:
+            coal_required_by_press.append((graphite_deliverable / graphite_output) * coal_required)
+        else:
+            coal_required_by_press.append(0.0)
+
+    coal_sink_groups = [
+        (set(press_nodes), coal_required_by_press[index])
+        for index, press_nodes in enumerate(press_node_groups)
+    ]
+    coal_delivered_by_press = run_component_grouped_sink_maxflow(
         coal_capacity,
         coal_metadata,
         coal_edge_aliases,
         {node_id(source_y, source_x): coal_supply},
-        {press_node for press_nodes in press_node_groups for press_node in press_nodes},
+        coal_sink_groups,
         ITEM_ID_coal,
         actual_flow,
     )
 
-    graphite_capacity, graphite_metadata, graphite_edge_aliases = build_capacity_graph_for_item(ITEM_ID_graphite)
-    graphite_reverse_capacity: dict[int, set[int]] = defaultdict(set)
-    for source, destinations in graphite_capacity.items():
-        for destination, edge_capacity in destinations.items():
-            if edge_capacity > 1e-12:
-                graphite_reverse_capacity[destination].add(source)
-
-    graphite_reachable_to_void: set[int] = set(void_nodes)
-    graphite_reachable_queue = deque(void_nodes)
-    while graphite_reachable_queue:
-        node = graphite_reachable_queue.popleft()
-        for predecessor in graphite_reverse_capacity.get(node, ()):
-            if predecessor in graphite_reachable_to_void:
-                continue
-            graphite_reachable_to_void.add(predecessor)
-            graphite_reachable_queue.append(predecessor)
-
-    total_coal_to_press = sum(coal_to_press_by_node.values())
+    total_coal_to_press = sum(coal_delivered_by_press)
     if void_nodes:
         remaining_coal_supply = max(0.0, coal_supply - total_coal_to_press)
         if remaining_coal_supply > 1e-12:
@@ -1008,14 +1338,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
 
     press_exit_nodes: dict[tuple[int, int], List[int]] = {}
     for press_block in press_blocks:
-        press_nodes = set(block_nodes(press_block))
-        exit_edges: List[tuple[int, int]] = []
-        for press_node in press_nodes:
-            for neighbor in graphite_capacity[press_node]:
-                if neighbor not in press_nodes:
-                    if neighbor not in graphite_reachable_to_void:
-                        continue
-                    exit_edges.append((press_node, neighbor))
+        exit_edges = press_exit_edges_to_reachable_void(press_block, graphite_capacity, graphite_reachable_to_void)
 
         press_exit_nodes[press_block.position] = [press_node for press_node, _ in exit_edges]
 
@@ -1036,8 +1359,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
             graphite_capacity[press_node][sink_node] = exit_capacity
 
     graphite_sources: dict[int, float] = {}
-    for press_block, press_nodes in zip(press_blocks, press_node_groups):
-        coal_to_press = sum(coal_to_press_by_node.get(press_node, 0.0) for press_node in press_nodes)
+    for press_block, press_nodes, coal_to_press in zip(press_blocks, press_node_groups, coal_delivered_by_press):
         coal_required = 0.0
         graphite_output = 0.0
 
@@ -1073,6 +1395,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         ITEM_ID_graphite,
         actual_flow,
     )
+    normalize_overflow_gate_output_strengths(actual_flow)
 
     if void_nodes:
         source_supplies_by_item: dict[int, dict[int, float]] = defaultdict(dict)
@@ -1097,6 +1420,8 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                         items_with_non_void_consumers.add(item_id)
 
         for item_id, source_supplies in source_supplies_by_item.items():
+            if item_id in (ITEM_ID_coal, ITEM_ID_graphite):
+                continue
             if item_id in items_with_non_void_consumers:
                 continue
 
@@ -1157,7 +1482,7 @@ def flow_to_records(flow_map: List[List[List[Out_going_edge]]], precision: int =
     for item_id, item_grid in enumerate(flow_map):
         for y, row in enumerate(item_grid):
             for x, edge in enumerate(row):
-                for (ny, nx), (flow, rotation, strength) in sorted(edge.destinations.items()):
+                for ny, nx, flow, rotation, strength in sorted(iter_edge_flows(edge)):
                     records.append({
                         "item_id": item_id,
                         "from": [y, x],

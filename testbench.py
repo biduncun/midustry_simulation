@@ -4,6 +4,42 @@ import simulation_core as sc
 def main() -> None:
     path = "/home/bi/Documents/Spring 2026/CSE676/code_for_the_project/TEST_conveyor.json"
     test_case_path = path
+    def ascii_flow_with_strength(connection_map) -> str:
+        lines: list[str] = []
+        for item_id, item_grid in enumerate(connection_map):
+            item_lines: list[str] = []
+            for y, row in enumerate(item_grid):
+                for x, edge in enumerate(row):
+                    if not edge.destinations and not edge.flow_destinations:
+                        continue
+                    destinations = ", ".join(
+                        f"({dy},{dx}) {sc.ROTATION_TO_ARROW.get(flow_rotation, '?')} {flow:g} [s={strength}]"
+                        for dy, dx, flow, flow_rotation, strength in sorted(sc.iter_edge_flows(edge))
+                    )
+                    item_lines.append(f"  ({y},{x}) -> {destinations}")
+            if item_lines:
+                lines.append(f"item {item_id}:")
+                lines.extend(item_lines)
+        return "\n".join(lines) if lines else "(no flow)"
+
+    def format_expected_output(expected_records: list[dict], expected_no_flow: list[dict]) -> str:
+        lines: list[str] = []
+        if expected_records:
+            lines.append("expected_flow:")
+            for record in expected_records:
+                lines.append(
+                    "  "
+                    f"item {record['item_id']}: "
+                    f"{tuple(record['from'])} -> {tuple(record['to'])} "
+                    f"{sc.ROTATION_TO_ARROW.get(record['rotation'], '?')} "
+                    f"{record['flow']:g} [s={record['strength']}]"
+                )
+        if expected_no_flow:
+            lines.append("expected_no_flow:")
+            for expectation in expected_no_flow:
+                lines.append(f"  {expectation}")
+        return "\n".join(lines) if lines else "(no expected output)"
+
     if not test_case_path:
         print("No test case path provided.")
         return
@@ -73,8 +109,10 @@ def main() -> None:
         print(f"FAIL {index}/{total_cases}")
         print("Footprint:")
         print(sc.ascii_footprint(sc.foot_print_map))
+        print("Expected:")
+        print(format_expected_output(expected_records, expected_no_flow))
         print("Flow:")
-        print(sc.ascii_flow(flow))
+        print(ascii_flow_with_strength(flow))
         return
 
     print("PASS")
