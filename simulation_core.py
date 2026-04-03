@@ -977,6 +977,70 @@ def block_item_output_capacity(block: Block, item_id: int) -> float:
     return 0.0
 
 
+def conveyor_effective_output_capacity(
+    item_id: int,
+    conveyor_y: int,
+    conveyor_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    if seen is None:
+        seen = set()
+
+    conveyor = (conveyor_y, conveyor_x)
+    if conveyor in seen:
+        return 0.0
+
+    conveyor_block = block_covering_cell(conveyor_y, conveyor_x)
+    if conveyor_block is None or conveyor_block.block_ID != BLOCK_ID_conveyor:
+        return 0.0
+
+    conveyor_capacity = block_item_input_capacity(conveyor_block, item_id)
+    if conveyor_capacity <= 1e-12:
+        return 0.0
+
+    next_seen = set(seen)
+    next_seen.add(conveyor)
+
+    total_incoming = 0.0
+    for source_y, source_x in items_in[item_id][conveyor_y][conveyor_x].destinations:
+        source_block = block_covering_cell(source_y, source_x)
+        if source_block is None:
+            continue
+
+        edge = get_best_destination_entry(items_in[item_id][conveyor_y][conveyor_x], source_y, source_x)
+        if edge is None:
+            continue
+
+        edge_flow, _rotation, _strength = edge
+        if edge_flow <= 1e-12:
+            continue
+
+        source_capacity = 0.0
+        if source_block.block_ID == BLOCK_ID_item_source:
+            source_capacity = block_item_output_capacity(source_block, item_id)
+        elif source_block.block_ID == BLOCK_ID_conveyor:
+            if conveyor_output_cell(source_block) != (conveyor_y, conveyor_x):
+                continue
+            source_capacity = conveyor_effective_output_capacity(item_id, source_y, source_x, next_seen)
+        elif source_block.block_ID == BLOCK_ID_sorter:
+            sorter_edge = sorter_output_edge_info(item_id, source_y, source_x, conveyor_y, conveyor_x, next_seen)
+            if sorter_edge is None:
+                continue
+            source_capacity = sorter_edge[0]
+        elif source_block.is_factory:
+            source_capacity = factory_output_capacity_if_powered(source_block, item_id)
+        elif source_block.block_ID == BLOCK_ID_overflow_gate:
+            source_capacity = edge_flow
+        else:
+            continue
+
+        total_incoming += min(float(edge_flow), source_capacity)
+        if total_incoming >= conveyor_capacity - 1e-12:
+            return conveyor_capacity
+
+    return min(total_incoming, conveyor_capacity)
+
+
 def reachable_nodes_from_item_sources(item_id: int) -> set[int]:
     cached_reachable = factory_input_reachability_cache.get(item_id)
     if cached_reachable is not None:
@@ -1152,7 +1216,7 @@ def sorter_source_edge_info(
     if source_block.block_ID == BLOCK_ID_conveyor:
         if conveyor_output_cell(source_block) != (sorter_y, sorter_x):
             return None
-        source_capacity = block_item_input_capacity(source_block, item_id)
+        source_capacity = conveyor_effective_output_capacity(item_id, source_y, source_x, seen)
         if source_capacity <= 1e-12:
             return None
         return source_capacity, rotation, 2
@@ -1281,7 +1345,7 @@ def sorter_output_edge_info(
         if (target_y, target_x) not in output_targets:
             continue
 
-        total_source_capacity += source_capacity
+        total_source_capacity += source_capacity / len(output_targets)
         output_strength = max(output_strength, max(source_strength - 1, 0))
 
     if total_source_capacity <= 1e-12 or output_strength < 0:
@@ -1909,8 +1973,7 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
                     rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
                     continue
 
-                overflow_supported = 0.0
-                direct_supported = 0.0
+                supported_by_strength: dict[int, float] = defaultdict(float)
                 for source_y, source_x, incoming_flow in incoming_flows:
                     if (target_y, target_x) not in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
                         continue
@@ -1919,22 +1982,29 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
                     if source_block is None:
                         continue
 
-                    if source_block.block_ID == BLOCK_ID_overflow_gate:
-                        overflow_supported += incoming_flow
-                    else:
-                        direct_supported += incoming_flow
+                    adjusted_strength = strength
+                    if source_block.block_ID in (BLOCK_ID_sorter, BLOCK_ID_overflow_gate):
+                        adjusted_strength = max(strength - 1, 0)
+                    supported_by_strength[adjusted_strength] += incoming_flow
 
-                if overflow_supported > 1e-12 and direct_supported > 1e-12:
-                    overflow_part = min(flow, overflow_supported)
-                    direct_part = max(0.0, flow - overflow_part)
-
-                    if direct_part > 1e-12:
-                        rebuilt_flows.append((target_y, target_x, direct_part, rotation, strength))
-                    if overflow_part > 1e-12:
-                        rebuilt_flows.append((target_y, target_x, overflow_part, rotation, max(strength - 1, 0)))
+                if not supported_by_strength:
+                    rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
                     continue
 
-                rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+                if len(supported_by_strength) == 1 and next(iter(supported_by_strength)) == strength:
+                    rebuilt_flows.append((target_y, target_x, flow, rotation, strength))
+                    continue
+
+                remaining_flow = flow
+                for adjusted_strength in sorted(supported_by_strength):
+                    supported_flow = supported_by_strength[adjusted_strength]
+                    flow_part = min(remaining_flow, supported_flow)
+                    if flow_part > 1e-12:
+                        rebuilt_flows.append((target_y, target_x, flow_part, rotation, adjusted_strength))
+                        remaining_flow -= flow_part
+
+                if remaining_flow > 1e-12:
+                    rebuilt_flows.append((target_y, target_x, remaining_flow, rotation, strength))
 
             gate_edge.flow_destinations = []
             for target_y, target_x, flow, rotation, strength in rebuilt_flows:
@@ -2226,13 +2296,6 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
 
         return actual_flow
 
-    coal_supply = 0.0
-    source_y, source_x = source_positions[0]
-    for output_item_id, amount in foot_print_map[source_y][source_x].outputs:
-        if output_item_id == ITEM_ID_coal:
-            coal_supply = float(amount)
-            break
-
     graphite_capacity, graphite_metadata, graphite_edge_aliases = build_capacity_graph_for_item(ITEM_ID_graphite)
     graphite_reachable_to_void = graphite_void_reachability(graphite_capacity, void_nodes)
 
@@ -2270,22 +2333,30 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
         coal_capacity,
         coal_metadata,
         coal_edge_aliases,
-        {node_id(source_y, source_x): coal_supply},
+        coal_source_supplies,
         coal_sink_groups,
         ITEM_ID_coal,
         actual_flow,
     )
 
-    total_coal_to_press = sum(coal_delivered_by_press)
     if void_nodes:
-        remaining_coal_supply = max(0.0, coal_supply - total_coal_to_press)
-        if remaining_coal_supply > 1e-12:
+        remaining_coal_supplies: dict[int, float] = {}
+        for source_node, coal_supply in coal_source_supplies.items():
+            delivered_from_source = 0.0
+            for destination_node, edge_capacity in coal_capacity[source_node].items():
+                remaining_edge_capacity = remaining_coal_capacity[source_node].get(destination_node, 0.0)
+                delivered_from_source += edge_capacity - remaining_edge_capacity
+            remaining_coal_supply = max(0.0, coal_supply - delivered_from_source)
+            if remaining_coal_supply > 1e-12:
+                remaining_coal_supplies[source_node] = remaining_coal_supply
+
+        if remaining_coal_supplies:
             remaining_coal_flow = create_empty_flow_map()
             run_component_maxflow(
                 remaining_coal_capacity,
                 coal_metadata,
                 coal_edge_aliases,
-                {node_id(source_y, source_x): remaining_coal_supply},
+                remaining_coal_supplies,
                 set(void_nodes),
                 ITEM_ID_coal,
                 remaining_coal_flow,
