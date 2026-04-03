@@ -1477,6 +1477,31 @@ def gate_destination_groups(
     return tuple(groups)
 
 
+def gate_routes_to_target(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> bool:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return False
+
+    return any(
+        (target_y, target_x) in group
+        for group in gate_destination_groups(
+            item_id,
+            gate_y,
+            gate_x,
+            primary_input[0],
+            primary_input[1],
+            seen,
+        )
+    )
+
+
 def gate_primary_input(
     item_id: int,
     gate_y: int,
@@ -1520,8 +1545,10 @@ def gate_primary_input(
             candidate_flow = float(sorter_edge[0])
         elif is_gate_block_id(source_block.block_ID):
             candidate_priority = 1
-            candidate_flow = gate_output_capacity_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
+            candidate_flow = float(edge[0])
             if candidate_flow <= 1e-12:
+                continue
+            if (incoming_y, incoming_x) not in next_seen and not gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen):
                 continue
         elif source_block.is_factory:
             candidate_priority = 3
@@ -1581,10 +1608,13 @@ def gate_target_available_capacity(
         return 0.0
 
     if is_gate_block_id(target_block.block_ID):
+        if not gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x, seen):
+            return 0.0
         output_strength = max(target_strength - 1 - gate_output_strength_penalty(item_id, gate_y, gate_x, seen), 0)
         if output_strength <= 0:
             return 0.0
         next_seen = set() if seen is None else set(seen)
+        next_seen.discard((target_y, target_x))
         next_seen.add((gate_y, gate_x))
         target_capacity = min(target_capacity, gate_total_output_capacity(item_id, target_y, target_x, next_seen))
 
@@ -1631,7 +1661,9 @@ def gate_incoming_capacity(
             continue
 
         if is_gate_block_id(source_block.block_ID):
-            total_incoming += gate_output_capacity_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
+            if (incoming_y, incoming_x) not in next_seen and not gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen):
+                continue
+            total_incoming += float(edge[0])
             continue
 
         if source_block.is_factory:
@@ -1659,13 +1691,10 @@ def gate_total_output_capacity(
     if primary_input is None:
         return 0.0
 
-    next_seen = set() if seen is None else set(seen)
-    next_seen.add((gate_y, gate_x))
-
     total_capacity = 0.0
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
         for target_y, target_x in group:
-            total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, next_seen)
+            total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen)
 
     return min(total_capacity, gate_incoming_capacity(item_id, gate_y, gate_x, seen))
 
@@ -1686,9 +1715,6 @@ def gate_output_capacity_to_target(
     if incoming_capacity <= 1e-12:
         return 0.0
 
-    next_seen = set() if seen is None else set(seen)
-    next_seen.add((gate_y, gate_x))
-
     remaining_capacity = incoming_capacity
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
         capacities_by_target: dict[tuple[int, int], float] = {}
@@ -1700,7 +1726,7 @@ def gate_output_capacity_to_target(
                 gate_x,
                 group_target_y,
                 group_target_x,
-                next_seen,
+                seen,
             )
             if available_capacity <= 1e-12:
                 continue
@@ -1745,13 +1771,25 @@ def gate_accepts_input_from(
     if groups and (source_y, source_x) in groups[0]:
         return True
 
-    if source_block is None or is_gate_block_id(source_block.block_ID):
+    if source_block is None:
         return False
+
+    source_strength_penalty = 0
+    if is_sorter_block_id(source_block.block_ID) or is_gate_block_id(source_block.block_ID):
+        source_strength_penalty = 1
 
     for group in gate_destination_groups(item_id, gate_y, gate_x, source_y, source_x, seen):
         for target_y, target_x in group:
             target_block = block_covering_cell(target_y, target_x)
-            if target_block is not None and not is_gate_block_id(target_block.block_ID):
+            if target_block is None:
+                continue
+            if not is_gate_block_id(target_block.block_ID):
+                return True
+            target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen)
+            if target_edge is None:
+                continue
+            _target_capacity, _rotation, target_strength = target_edge
+            if max(target_strength - 1 - source_strength_penalty, 0) > 0:
                 return True
 
     return False
@@ -1946,7 +1984,6 @@ def build_capacity_graph_for_item(item_id: int):
 
         remaining_capacity = gate_incoming_capacity(item_id, gate_y, gate_x)
         output_strength_penalty = gate_output_strength_penalty(item_id, gate_y, gate_x)
-        next_seen = {(gate_y, gate_x)}
 
         for group in input_groups:
             if remaining_capacity <= 1e-12:
@@ -1961,7 +1998,7 @@ def build_capacity_graph_for_item(item_id: int):
                     gate_x,
                     target_y,
                     target_x,
-                    next_seen,
+                    None,
                 )
                 if target_available_capacity <= 1e-12:
                     continue
