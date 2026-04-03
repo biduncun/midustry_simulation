@@ -5,10 +5,10 @@ import simulation_core as sc
 
 FLOW_EPSILON = 1e-6
 
-DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_bridge.json")
+DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_sorter.json")
 FLOW_COMPARE_PRECISION = 6
 
-
+#TODO: new testbench for sorter that interact with factory
 def resolve_test_case_path() -> str:
     if len(sys.argv) > 1 and sys.argv[1]:
         return sys.argv[1]
