@@ -416,6 +416,7 @@ BLOCK_ID_TO_ASCII = {
     BLOCK_ID_item_void: "IV",
     BLOCK_ID_conveyor: "C",
     BLOCK_ID_overflow_gate: "OV",
+    BLOCK_ID_underflow_gate: "UF",
 }
 
 SORTER_TRANSFER_CAPACITY = 10000.0
@@ -494,7 +495,7 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.can_be_unloaded = False
         b.inputs = [(1, 4.0),(2, 4.0),(3, 4.0),(4, 4.0),(5, 4.0),(6, 4.0),(7, 4.0),(8, 4.0),(9, 4.0),(10, 4.0),(11, 4.0),(12, 4.0),(13, 4.0),(14, 4.0),(15, 4.0),(16, 4.0),(17, 4.0),(18, 4.0),(19, 4.0),(20, 4.0)]
 
-    if block_ID == BLOCK_ID_overflow_gate:
+    if block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_underflow_gate):
         b.size = 1
         b.is_factory = False
         b.can_be_unloaded = False
@@ -506,7 +507,7 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.can_be_unloaded = False
         b.inputs = [(1, 11.0),(2, 11.0),(3, 11.0),(4, 11.0),(5, 11.0),(6, 11.0),(7, 11.0),(8, 11.0),(9, 11.0),(10, 11.0),(11, 11.0),(12, 11.0),(13, 11.0),(14, 11.0),(15, 11.0),(16, 11.0),(17, 11.0),(18, 11.0),(19, 11.0),(20, 11.0)]
     
-    if block_ID == BLOCK_ID_sorter:
+    if block_ID in (BLOCK_ID_sorter, BLOCK_ID_inverted_sorter):
         b.size = 1
         b.is_factory = False
         b.can_be_unloaded = False
@@ -611,7 +612,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             if y < GRID_H - 1 and b.rotation == ROTATION_UP: # going out to top
                 connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
             
-    if b.block_ID == BLOCK_ID_overflow_gate:
+    if b.block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_underflow_gate):
         for input in b.inputs:
             item_id, amount = input
 
@@ -630,25 +631,6 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             if y < GRID_H - 1:
                 connection_map_in_item[item_id][y][x].add_destination(y + 1, x, amount, ROTATION_DOWN, 2)
                 connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
-
-    if b.block_ID == BLOCK_ID_underflow_gate:
-        for input in b.inputs:
-            item_id, amount = input
-
-
-            y = b.position[0]
-            x = b.position[1]
-
-            connection_map_in_item[item_id][y][x].add_destination(y, x-1, amount, ROTATION_RIGHT, 2)
-            connection_map_in_item[item_id][y][x].add_destination(y-1, x, amount, ROTATION_UP, 2)
-            connection_map_in_item[item_id][y][x].add_destination(y, x+1, amount, ROTATION_LEFT, 2)
-            connection_map_in_item[item_id][y][x].add_destination(y+1, x, amount, ROTATION_DOWN, 2)
-        
-
-            connection_map_out_item[item_id][y][x-1].add_destination(y, x, amount, ROTATION_LEFT, 2)
-            connection_map_out_item[item_id][y-1][x].add_destination(y, x, amount, ROTATION_DOWN, 2)
-            connection_map_out_item[item_id][y][x+1].add_destination(y, x, amount, ROTATION_RIGHT, 2)
-            connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
         
     if b.block_ID == BLOCK_ID_bridge_conveyor:
         if b.config > 0:
@@ -848,6 +830,8 @@ def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
                     footprint_ascii[y][x] =  "<"+str(block.config)
             if block.block_ID == BLOCK_ID_sorter:
                 footprint_ascii[y][x] =  "S"+str(block.config)
+            if block.block_ID == BLOCK_ID_inverted_sorter:
+                footprint_ascii[y][x] =  "I"+str(block.config)
                 
             if block.size == 2:
                 for dy in (0, -1):
@@ -977,6 +961,28 @@ def block_item_output_capacity(block: Block, item_id: int) -> float:
     return 0.0
 
 
+def is_sorter_block_id(block_id: int) -> bool:
+    return block_id in (BLOCK_ID_sorter, BLOCK_ID_inverted_sorter)
+
+
+def is_gate_block_id(block_id: int) -> bool:
+    return block_id in (BLOCK_ID_overflow_gate, BLOCK_ID_underflow_gate)
+
+
+def all_sorter_positions() -> list[tuple[int, int]]:
+    return sorted({
+        *positions_for_block(BLOCK_ID_sorter),
+        *positions_for_block(BLOCK_ID_inverted_sorter),
+    })
+
+
+def all_gate_positions() -> list[tuple[int, int]]:
+    return sorted({
+        *positions_for_block(BLOCK_ID_overflow_gate),
+        *positions_for_block(BLOCK_ID_underflow_gate),
+    })
+
+
 def conveyor_effective_output_capacity(
     item_id: int,
     conveyor_y: int,
@@ -1022,14 +1028,14 @@ def conveyor_effective_output_capacity(
             if conveyor_output_cell(source_block) != (conveyor_y, conveyor_x):
                 continue
             source_capacity = conveyor_effective_output_capacity(item_id, source_y, source_x, next_seen)
-        elif source_block.block_ID == BLOCK_ID_sorter:
+        elif is_sorter_block_id(source_block.block_ID):
             sorter_edge = sorter_output_edge_info(item_id, source_y, source_x, conveyor_y, conveyor_x, next_seen)
             if sorter_edge is None:
                 continue
             source_capacity = sorter_edge[0]
         elif source_block.is_factory:
             source_capacity = factory_output_capacity_if_powered(source_block, item_id)
-        elif source_block.block_ID == BLOCK_ID_overflow_gate:
+        elif is_gate_block_id(source_block.block_ID):
             source_capacity = edge_flow
         else:
             continue
@@ -1093,6 +1099,11 @@ def sorter_candidate_groups(item_id: int, sorter_y: int, sorter_x: int, incoming
     left = (sorter_y - delta_x, sorter_x + delta_y)
     right = (sorter_y + delta_x, sorter_x - delta_y)
 
+    if sorter_block.block_ID == BLOCK_ID_inverted_sorter:
+        if item_id == sorter_block.config:
+            return ([left, right],)
+        return ([straight],)
+
     if item_id == sorter_block.config:
         return ([straight], [left, right])
     return ([left, right],)
@@ -1121,7 +1132,7 @@ def sorter_has_valid_output(
             target_block = block_covering_cell(target_y, target_x)
             if target_block is None:
                 continue
-            if target_block.block_ID == BLOCK_ID_sorter:
+            if is_sorter_block_id(target_block.block_ID):
                 if sorter_has_valid_output(item_id, target_y, target_x, sorter_y, sorter_x, next_seen):
                     return True
                 continue
@@ -1150,7 +1161,7 @@ def sorter_target_edge_info(
     if rotation is None:
         return None
 
-    if target_block.block_ID == BLOCK_ID_sorter:
+    if is_sorter_block_id(target_block.block_ID):
         target_seen = set() if seen is None else set(seen)
         target_seen.discard((target_y, target_x))
         if not sorter_has_valid_output(item_id, target_y, target_x, sorter_y, sorter_x, target_seen):
@@ -1227,7 +1238,7 @@ def sorter_source_edge_info(
             return None
         return source_capacity, rotation, 2
 
-    if source_block.block_ID == BLOCK_ID_sorter:
+    if is_sorter_block_id(source_block.block_ID):
         return sorter_output_edge_info(item_id, source_y, source_x, sorter_y, sorter_x, seen)
 
     return None
@@ -1289,7 +1300,7 @@ def sorter_primary_input(
             continue
 
         source_priority = 3
-        if source_block.block_ID == BLOCK_ID_sorter:
+        if is_sorter_block_id(source_block.block_ID):
             source_priority = 2
 
         source_score = (source_priority, source_capacity, source_strength)
@@ -1354,27 +1365,124 @@ def sorter_output_edge_info(
     return min(total_source_capacity, target_capacity), target_rotation, output_strength
 
 
-def overflow_gate_destinations(item_id: int, gate_y: int, gate_x: int, incoming_y: int, incoming_x: int) -> list[tuple[int, int]]:
+def gate_candidate_groups(
+    gate_block_id: int,
+    gate_y: int,
+    gate_x: int,
+    incoming_y: int,
+    incoming_x: int,
+) -> tuple[list[tuple[int, int]], ...]:
     dy = gate_y - incoming_y
     dx = gate_x - incoming_x
     straight = (gate_y + dy, gate_x + dx)
-    sides = [(gate_y - dx, gate_x + dy), (gate_y + dx, gate_x - dy)]
+    left = (gate_y - dx, gate_x + dy)
+    right = (gate_y + dx, gate_x - dy)
 
-    def is_valid_destination(target_y: int, target_x: int) -> bool:
-        if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
-            return False
-        if block_covering_cell(target_y, target_x) is None:
-            return False
-        return has_destination(items_in[item_id][target_y][target_x], gate_y, gate_x)
-
-    destinations: list[tuple[int, int]] = []
-    if is_valid_destination(*straight):
-        destinations.append(straight)
-    destinations.extend(destination for destination in sides if is_valid_destination(*destination))
-    return destinations
+    if gate_block_id == BLOCK_ID_underflow_gate:
+        return ([left, right], [straight])
+    return ([straight], [left, right])
 
 
-def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> tuple[int, int] | None:
+def gate_target_edge_info(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[float, int, int] | None:
+    if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
+        return None
+
+    target_block = block_covering_cell(target_y, target_x)
+    if target_block is None:
+        return None
+
+    rotation = rotation_for_step(target_y - gate_y, target_x - gate_x)
+    if rotation is None:
+        return None
+
+    edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
+    if edge is None:
+        return None
+
+    if is_gate_block_id(target_block.block_ID):
+        target_seen = set() if seen is None else set(seen)
+        target_seen.discard((target_y, target_x))
+        if not gate_has_valid_output(item_id, target_y, target_x, gate_y, gate_x, target_seen):
+            return None
+
+    edge_flow, _edge_rotation, edge_strength = edge
+    return float(edge_flow), rotation, edge_strength
+
+
+def gate_has_valid_output(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    incoming_y: int,
+    incoming_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> bool:
+    if seen is None:
+        seen = set()
+
+    gate = (gate_y, gate_x)
+    if gate in seen:
+        return False
+
+    gate_block = block_covering_cell(gate_y, gate_x)
+    if gate_block is None or not is_gate_block_id(gate_block.block_ID):
+        return False
+
+    next_seen = set(seen)
+    next_seen.add(gate)
+
+    for candidate_group in gate_candidate_groups(gate_block.block_ID, gate_y, gate_x, incoming_y, incoming_x):
+        for target_y, target_x in candidate_group:
+            target_block = block_covering_cell(target_y, target_x)
+            if target_block is None:
+                continue
+            if is_gate_block_id(target_block.block_ID):
+                if gate_has_valid_output(item_id, target_y, target_x, gate_y, gate_x, next_seen):
+                    return True
+                continue
+            if gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, next_seen) is not None:
+                return True
+
+    return False
+
+
+def gate_destination_groups(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    incoming_y: int,
+    incoming_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[list[tuple[int, int]], ...]:
+    gate_block = block_covering_cell(gate_y, gate_x)
+    if gate_block is None or not is_gate_block_id(gate_block.block_ID):
+        return ()
+
+    groups: list[list[tuple[int, int]]] = []
+    for candidate_group in gate_candidate_groups(gate_block.block_ID, gate_y, gate_x, incoming_y, incoming_x):
+        valid_targets = [
+            (target_y, target_x)
+            for target_y, target_x in candidate_group
+            if gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen) is not None
+        ]
+        if valid_targets:
+            groups.append(valid_targets)
+    return tuple(groups)
+
+
+def gate_primary_input(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
     if seen is None:
         seen = set()
 
@@ -1397,27 +1505,24 @@ def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: se
         if edge is None:
             continue
 
+        candidate_priority = -1
+        candidate_flow = 0.0
         if source_block.block_ID == BLOCK_ID_conveyor:
             if conveyor_output_cell(source_block) != (gate_y, gate_x):
                 continue
             candidate_priority = 2
             candidate_flow = float(edge[0])
-        elif source_block.block_ID == BLOCK_ID_sorter:
-            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x)
+        elif is_sorter_block_id(source_block.block_ID):
+            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
             if sorter_edge is None or sorter_edge[2] <= 0:
                 continue
             candidate_priority = 2
             candidate_flow = float(sorter_edge[0])
-        elif source_block.block_ID == BLOCK_ID_overflow_gate:
+        elif is_gate_block_id(source_block.block_ID):
             candidate_priority = 1
-            candidate_flow = float(edge[0])
-            if (incoming_y, incoming_x) not in next_seen:
-                source_incoming = overflow_gate_primary_input(item_id, incoming_y, incoming_x, next_seen)
-                if source_incoming is None:
-                    continue
-                source_destinations = overflow_gate_destinations(item_id, incoming_y, incoming_x, source_incoming[0], source_incoming[1])
-                if (gate_y, gate_x) not in source_destinations:
-                    continue
+            candidate_flow = gate_output_capacity_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
+            if candidate_flow <= 1e-12:
+                continue
         elif source_block.is_factory:
             candidate_priority = 3
             candidate_flow = factory_output_capacity_if_powered(source_block, item_id)
@@ -1425,7 +1530,6 @@ def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: se
                 continue
         else:
             candidate_priority = 3
-            candidate_flow = 0.0
             for output_item_id, amount in source_block.outputs:
                 if output_item_id == item_id:
                     candidate_flow = float(amount)
@@ -1441,130 +1545,69 @@ def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: se
     return best_source
 
 
-def overflow_gate_all_destinations(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> set[tuple[int, int]]:
-    primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x, seen)
+def gate_output_strength_penalty(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> int:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
     if primary_input is None:
-        return set()
+        return 0
 
-    return set(overflow_gate_destinations(item_id, gate_y, gate_x, primary_input[0], primary_input[1]))
-
-
-def overflow_gate_ordered_destinations(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
-    primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x, seen)
-    if primary_input is None:
-        return []
-
-    return overflow_gate_destinations(item_id, gate_y, gate_x, primary_input[0], primary_input[1])
+    primary_input_block = block_covering_cell(primary_input[0], primary_input[1])
+    if primary_input_block is None:
+        return 0
+    if is_gate_block_id(primary_input_block.block_ID) or is_sorter_block_id(primary_input_block.block_ID):
+        return 1
+    return 0
 
 
-def overflow_gate_accepts_input_from(item_id: int, gate_y: int, gate_x: int, source_y: int, source_x: int) -> bool:
-    source_block = block_covering_cell(source_y, source_x)
-    if source_block is not None and source_block.block_ID == BLOCK_ID_sorter:
-        sorter_edge = sorter_output_edge_info(item_id, source_y, source_x, gate_y, gate_x)
-        if sorter_edge is None or sorter_edge[2] <= 0:
-            return False
-
-    primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x)
-    if primary_input == (source_y, source_x):
-        return True
-
-    destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x)
-    if destinations and destinations[0] == (source_y, source_x):
-        return True
-
-    if source_block is None or source_block.block_ID == BLOCK_ID_overflow_gate:
-        return False
-
-    for target_y, target_x in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
-        target_block = block_covering_cell(target_y, target_x)
-        if target_block is not None and target_block.block_ID != BLOCK_ID_overflow_gate:
-            return True
-
-    return False
-
-
-def overflow_gate_side_capacity_before_terminal(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> float:
-    if seen is None:
-        seen = set()
-
-    gate = (gate_y, gate_x)
-    if gate in seen:
+def gate_target_available_capacity(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen)
+    if target_edge is None:
         return 0.0
 
-    next_seen = set(seen)
-    next_seen.add(gate)
-    destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x, seen)
-    if not destinations:
+    target_capacity, _rotation, target_strength = target_edge
+    target_block = block_covering_cell(target_y, target_x)
+    if target_block is None:
         return 0.0
 
-    total_capacity = 0.0
-    preferred_target = destinations[0]
-    preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
-    preferred_block = foot_print_map[preferred_target[0]][preferred_target[1]]
-    preferred_output_strength = 0
-    if preferred_edge is not None:
-        primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x, seen)
-        primary_input_block = None if primary_input is None else block_covering_cell(primary_input[0], primary_input[1])
-        overflow_strength_penalty = 1 if primary_input_block is not None and primary_input_block.block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_sorter) else 0
-        preferred_output_strength = max(preferred_edge[2] - 1 - overflow_strength_penalty, 0)
-    if preferred_block.block_ID == BLOCK_ID_overflow_gate and preferred_output_strength > 0:
-        total_capacity += overflow_gate_side_capacity_before_terminal(
-            item_id,
-            preferred_target[0],
-            preferred_target[1],
-            next_seen,
-        )
-
-    for target_y, target_x in destinations[1:]:
-        edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
-        if edge is None:
-            continue
-        edge_flow, _rotation, _strength = edge
-        total_capacity += float(edge_flow)
-
-    return total_capacity
-
-
-def overflow_gate_preferred_capacity(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> float:
-    if seen is None:
-        seen = set()
-
-    gate = (gate_y, gate_x)
-    if gate in seen:
-        return 0.0
-
-    next_seen = set(seen)
-    next_seen.add(gate)
-    destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x, seen)
-    if not destinations:
-        return 0.0
-
-    preferred_target = destinations[0]
-    preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
-    if preferred_edge is None:
-        return 0.0
-
-    edge_flow, _rotation, _strength = preferred_edge
-    preferred_capacity = float(edge_flow)
-    preferred_block = foot_print_map[preferred_target[0]][preferred_target[1]]
-    if preferred_block.block_ID == BLOCK_ID_overflow_gate:
-        primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x, seen)
-        primary_input_block = None if primary_input is None else block_covering_cell(primary_input[0], primary_input[1])
-        overflow_strength_penalty = 1 if primary_input_block is not None and primary_input_block.block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_sorter) else 0
-        preferred_output_strength = max(_strength - 1 - overflow_strength_penalty, 0)
-        if preferred_output_strength <= 0:
+    if is_gate_block_id(target_block.block_ID):
+        output_strength = max(target_strength - 1 - gate_output_strength_penalty(item_id, gate_y, gate_x, seen), 0)
+        if output_strength <= 0:
             return 0.0
+        next_seen = set() if seen is None else set(seen)
+        next_seen.add((gate_y, gate_x))
+        target_capacity = min(target_capacity, gate_total_output_capacity(item_id, target_y, target_x, next_seen))
 
-        downstream_capacity = overflow_gate_side_capacity_before_terminal(item_id, preferred_target[0], preferred_target[1], next_seen)
-        downstream_capacity += overflow_gate_preferred_capacity(item_id, preferred_target[0], preferred_target[1], next_seen)
-        preferred_capacity = min(preferred_capacity, downstream_capacity)
-
-    return preferred_capacity
+    return target_capacity
 
 
-def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> float:
+def gate_incoming_capacity(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    if seen is None:
+        seen = set()
+
+    gate = (gate_y, gate_x)
+    if gate in seen:
+        return 0.0
+
+    next_seen = set(seen)
+    next_seen.add(gate)
+
     total_incoming = 0.0
-
     for incoming_y, incoming_x in items_in[item_id][gate_y][gate_x].destinations:
         source_block = block_covering_cell(incoming_y, incoming_x)
         if source_block is None:
@@ -1574,31 +1617,27 @@ def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> f
         if edge is None:
             continue
 
-        edge_flow, _rotation, _strength = edge
         if source_block.block_ID == BLOCK_ID_conveyor:
             if conveyor_output_cell(source_block) != (gate_y, gate_x):
                 continue
-            total_incoming += float(edge_flow)
+            total_incoming += float(edge[0])
             continue
 
-        if source_block.block_ID == BLOCK_ID_sorter:
-            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x)
+        if is_sorter_block_id(source_block.block_ID):
+            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
             if sorter_edge is None or sorter_edge[2] <= 0:
                 continue
             total_incoming += float(sorter_edge[0])
             continue
 
-        if source_block.block_ID == BLOCK_ID_overflow_gate:
-            source_destinations = overflow_gate_ordered_destinations(item_id, incoming_y, incoming_x)
-            if source_destinations and source_destinations[0] == (gate_y, gate_x):
-                total_incoming += overflow_gate_preferred_capacity(item_id, incoming_y, incoming_x)
-                total_incoming += overflow_gate_side_capacity_before_terminal(item_id, incoming_y, incoming_x)
+        if is_gate_block_id(source_block.block_ID):
+            total_incoming += gate_output_capacity_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
             continue
 
-        source_output = 0.0
         if source_block.is_factory:
             source_output = factory_output_capacity_if_powered(source_block, item_id)
         else:
+            source_output = 0.0
             for output_item_id, amount in source_block.outputs:
                 if output_item_id == item_id:
                     source_output = float(amount)
@@ -1608,6 +1647,185 @@ def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> f
         total_incoming += source_output
 
     return total_incoming
+
+
+def gate_total_output_capacity(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return 0.0
+
+    next_seen = set() if seen is None else set(seen)
+    next_seen.add((gate_y, gate_x))
+
+    total_capacity = 0.0
+    for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
+        for target_y, target_x in group:
+            total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, next_seen)
+
+    return min(total_capacity, gate_incoming_capacity(item_id, gate_y, gate_x, seen))
+
+
+def gate_output_capacity_to_target(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return 0.0
+
+    incoming_capacity = gate_incoming_capacity(item_id, gate_y, gate_x, seen)
+    if incoming_capacity <= 1e-12:
+        return 0.0
+
+    next_seen = set() if seen is None else set(seen)
+    next_seen.add((gate_y, gate_x))
+
+    remaining_capacity = incoming_capacity
+    for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
+        capacities_by_target: dict[tuple[int, int], float] = {}
+        group_capacity = 0.0
+        for group_target_y, group_target_x in group:
+            available_capacity = gate_target_available_capacity(
+                item_id,
+                gate_y,
+                gate_x,
+                group_target_y,
+                group_target_x,
+                next_seen,
+            )
+            if available_capacity <= 1e-12:
+                continue
+            capacities_by_target[(group_target_y, group_target_x)] = available_capacity
+            group_capacity += available_capacity
+
+        if group_capacity <= 1e-12:
+            continue
+
+        deliverable_capacity = min(group_capacity, remaining_capacity)
+        if (target_y, target_x) in capacities_by_target:
+            return min(capacities_by_target[(target_y, target_x)], deliverable_capacity)
+
+        remaining_capacity -= deliverable_capacity
+        if remaining_capacity <= 1e-12:
+            break
+
+    return 0.0
+
+
+def gate_accepts_input_from(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    source_y: int,
+    source_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> bool:
+    source_block = block_covering_cell(source_y, source_x)
+    if source_block is not None and is_sorter_block_id(source_block.block_ID):
+        sorter_edge = sorter_output_edge_info(item_id, source_y, source_x, gate_y, gate_x, seen)
+        if sorter_edge is None or sorter_edge[2] <= 0:
+            return False
+
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input == (source_y, source_x):
+        return True
+    if primary_input is None:
+        return False
+
+    groups = gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen)
+    if groups and (source_y, source_x) in groups[0]:
+        return True
+
+    if source_block is None or is_gate_block_id(source_block.block_ID):
+        return False
+
+    for group in gate_destination_groups(item_id, gate_y, gate_x, source_y, source_x, seen):
+        for target_y, target_x in group:
+            target_block = block_covering_cell(target_y, target_x)
+            if target_block is not None and not is_gate_block_id(target_block.block_ID):
+                return True
+
+    return False
+
+
+def overflow_gate_destinations(item_id: int, gate_y: int, gate_x: int, incoming_y: int, incoming_x: int) -> list[tuple[int, int]]:
+    return [
+        target
+        for group in gate_destination_groups(item_id, gate_y, gate_x, incoming_y, incoming_x)
+        for target in group
+    ]
+
+
+def overflow_gate_primary_input(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> tuple[int, int] | None:
+    return gate_primary_input(item_id, gate_y, gate_x, seen)
+
+
+def overflow_gate_all_destinations(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> set[tuple[int, int]]:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return set()
+
+    return set(overflow_gate_destinations(item_id, gate_y, gate_x, primary_input[0], primary_input[1]))
+
+
+def overflow_gate_ordered_destinations(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> list[tuple[int, int]]:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return []
+
+    return overflow_gate_destinations(item_id, gate_y, gate_x, primary_input[0], primary_input[1])
+
+
+def overflow_gate_accepts_input_from(item_id: int, gate_y: int, gate_x: int, source_y: int, source_x: int) -> bool:
+    return gate_accepts_input_from(item_id, gate_y, gate_x, source_y, source_x)
+
+
+def overflow_gate_side_capacity_before_terminal(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> float:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return 0.0
+
+    next_seen = set() if seen is None else set(seen)
+    next_seen.add((gate_y, gate_x))
+    groups = gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen)
+    if len(groups) <= 1:
+        return 0.0
+
+    total_capacity = 0.0
+    for group in groups[1:]:
+        for target_y, target_x in group:
+            total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, next_seen)
+    return min(total_capacity, gate_incoming_capacity(item_id, gate_y, gate_x, seen))
+
+
+def overflow_gate_preferred_capacity(item_id: int, gate_y: int, gate_x: int, seen: set[tuple[int, int]] | None = None) -> float:
+    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+    if primary_input is None:
+        return 0.0
+
+    next_seen = set() if seen is None else set(seen)
+    next_seen.add((gate_y, gate_x))
+    groups = gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen)
+    if not groups:
+        return 0.0
+
+    preferred_capacity = 0.0
+    for target_y, target_x in groups[0]:
+        preferred_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, next_seen)
+    return min(preferred_capacity, gate_incoming_capacity(item_id, gate_y, gate_x, seen))
+
+
+def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> float:
+    return gate_incoming_capacity(item_id, gate_y, gate_x)
 
 
 def build_capacity_graph_for_item(item_id: int):
@@ -1662,8 +1880,8 @@ def build_capacity_graph_for_item(item_id: int):
                 if destination_block is None:
                     continue
                 if (
-                    source_block is not None and source_block.block_ID == BLOCK_ID_sorter
-                ) or destination_block.block_ID == BLOCK_ID_sorter:
+                    source_block is not None and is_sorter_block_id(source_block.block_ID)
+                ) or is_sorter_block_id(destination_block.block_ID):
                     continue
                 if destination_block.is_factory and source_block is not destination_block:
                     destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
@@ -1673,9 +1891,9 @@ def build_capacity_graph_for_item(item_id: int):
                     consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
                     if consumes_item and source_block is not destination_block:
                         continue
-                if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
+                if source_block is not None and is_gate_block_id(source_block.block_ID):
                     continue
-                if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, ny, nx, y, x):
+                if is_gate_block_id(destination_block.block_ID) and not gate_accepts_input_from(item_id, ny, nx, y, x):
                     continue
                 if (
                     destination_block.block_ID != BLOCK_ID_item_source
@@ -1692,8 +1910,8 @@ def build_capacity_graph_for_item(item_id: int):
                 source_block = block_covering_cell(ny, nx)
                 destination_block = block_covering_cell(y, x)
                 if (
-                    source_block is not None and source_block.block_ID == BLOCK_ID_sorter
-                ) or destination_block.block_ID == BLOCK_ID_sorter:
+                    source_block is not None and is_sorter_block_id(source_block.block_ID)
+                ) or is_sorter_block_id(destination_block.block_ID):
                     continue
                 if destination_block.is_factory and source_block is not destination_block:
                     destination_consumes_item = any(input_item_id == item_id for input_item_id, _amount in destination_block.inputs)
@@ -1709,92 +1927,89 @@ def build_capacity_graph_for_item(item_id: int):
                         continue
                 if source_block is not None and source_block.block_ID == BLOCK_ID_bridge_conveyor:
                     continue
-                if source_block is not None and source_block.block_ID == BLOCK_ID_overflow_gate:
+                if source_block is not None and is_gate_block_id(source_block.block_ID):
                     continue
-                if destination_block.block_ID == BLOCK_ID_overflow_gate and not overflow_gate_accepts_input_from(item_id, y, x, ny, nx):
+                if is_gate_block_id(destination_block.block_ID) and not gate_accepts_input_from(item_id, y, x, ny, nx):
                     continue
                 source_from_neighbor = node_id(ny, nx)
                 add_capacity_edge(source_from_neighbor, source, float(edge_flow), rotation, strength)
 
-    for gate_y, gate_x in positions_for_block(BLOCK_ID_overflow_gate):
-        gate_block = foot_print_map[gate_y][gate_x]
-
+    for gate_y, gate_x in all_gate_positions():
         source = node_id(gate_y, gate_x)
-        destinations = overflow_gate_ordered_destinations(item_id, gate_y, gate_x)
-        if not destinations:
+        primary_input = gate_primary_input(item_id, gate_y, gate_x)
+        if primary_input is None:
             continue
 
-        preferred_target = destinations[0]
-        fallback_targets = destinations[1:]
-        primary_input = overflow_gate_primary_input(item_id, gate_y, gate_x)
-        primary_input_block = None if primary_input is None else block_covering_cell(primary_input[0], primary_input[1])
-        overflow_strength_penalty = 1 if primary_input_block is not None and primary_input_block.block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_sorter) else 0
-        downstream_prefers_factory = False
-        preferred_target_block = block_covering_cell(preferred_target[0], preferred_target[1])
-        if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
-            downstream_destinations = overflow_gate_ordered_destinations(item_id, preferred_target[0], preferred_target[1])
-            if downstream_destinations:
-                downstream_primary_block = block_covering_cell(downstream_destinations[0][0], downstream_destinations[0][1])
-                downstream_prefers_factory = downstream_primary_block is not None and downstream_primary_block.is_factory
-
-        preferred_edge = get_best_destination_entry(items_in[item_id][preferred_target[0]][preferred_target[1]], gate_y, gate_x)
-        preferred_capacity = overflow_gate_preferred_capacity(item_id, gate_y, gate_x)
-        incoming_capacity = overflow_gate_incoming_capacity(item_id, gate_y, gate_x)
-        if preferred_edge is not None:
-            _edge_flow, rotation, strength = preferred_edge
-
-            if preferred_capacity > 1e-12:
-                if preferred_target_block is not None and preferred_target_block.block_ID == BLOCK_ID_overflow_gate:
-                    if not overflow_gate_accepts_input_from(item_id, preferred_target[0], preferred_target[1], gate_y, gate_x):
-                        preferred_capacity = 0.0
-                if preferred_capacity > 1e-12:
-                    destination = node_id(*preferred_target)
-                    add_capacity_edge(
-                        source,
-                        destination,
-                        preferred_capacity,
-                        rotation,
-                        max(strength - 1 - overflow_strength_penalty, 0),
-                    )
-
-        if not fallback_targets:
+        input_groups = gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1])
+        if not input_groups:
             continue
 
-        side_node = next_virtual_node
-        next_virtual_node += 1
-        side_capacity = 0.0
+        remaining_capacity = gate_incoming_capacity(item_id, gate_y, gate_x)
+        output_strength_penalty = gate_output_strength_penalty(item_id, gate_y, gate_x)
+        next_seen = {(gate_y, gate_x)}
 
-        for target_y, target_x in fallback_targets:
-            destination_block = block_covering_cell(target_y, target_x)
-            if destination_block is None:
-                continue
-            if downstream_prefers_factory and destination_block.is_factory:
-                continue
-            if destination_block.block_ID == BLOCK_ID_overflow_gate:
-                if not overflow_gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x):
+        for group in input_groups:
+            if remaining_capacity <= 1e-12:
+                break
+
+            capacities_by_target: dict[tuple[int, int], tuple[float, int, int]] = {}
+            group_capacity = 0.0
+            for target_y, target_x in group:
+                target_available_capacity = gate_target_available_capacity(
+                    item_id,
+                    gate_y,
+                    gate_x,
+                    target_y,
+                    target_x,
+                    next_seen,
+                )
+                if target_available_capacity <= 1e-12:
                     continue
 
-            edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
-            if edge is None:
+                edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
+                if edge is None:
+                    continue
+
+                _edge_flow, rotation, strength = edge
+                capacities_by_target[(target_y, target_x)] = (
+                    target_available_capacity,
+                    rotation,
+                    max(strength - 1 - output_strength_penalty, 0),
+                )
+                group_capacity += target_available_capacity
+
+            deliverable_capacity = min(group_capacity, remaining_capacity)
+            if deliverable_capacity <= 1e-12:
                 continue
 
-            edge_flow, rotation, strength = edge
-            destination = node_id(target_y, target_x)
-            side_capacity += float(edge_flow)
-            add_capacity_edge(
-                side_node,
-                destination,
-                float(edge_flow),
-                rotation,
-                max(strength - 1 - overflow_strength_penalty, 0),
-                (source, destination),
-            )
+            if len(capacities_by_target) == 1:
+                (target_y, target_x), (target_capacity, rotation, strength) = next(iter(capacities_by_target.items()))
+                add_capacity_edge(
+                    source,
+                    node_id(target_y, target_x),
+                    min(target_capacity, deliverable_capacity),
+                    rotation,
+                    strength,
+                )
+            else:
+                group_node = next_virtual_node
+                next_virtual_node += 1
+                for target_y, target_x in sorted(capacities_by_target):
+                    target_capacity, rotation, strength = capacities_by_target[(target_y, target_x)]
+                    destination = node_id(target_y, target_x)
+                    add_capacity_edge(
+                        group_node,
+                        destination,
+                        target_capacity,
+                        rotation,
+                        strength,
+                        (source, destination),
+                    )
+                capacity[source][group_node] += deliverable_capacity
 
-        side_overflow_capacity = min(side_capacity, max(0.0, incoming_capacity - preferred_capacity))
-        if side_overflow_capacity > 1e-12:
-            capacity[source][side_node] += side_overflow_capacity
+            remaining_capacity -= deliverable_capacity
 
-    for sorter_y, sorter_x in positions_for_block(BLOCK_ID_sorter):
+    for sorter_y, sorter_x in all_sorter_positions():
         sorter_source = node_id(sorter_y, sorter_x)
         input_sources = sorter_input_sources(item_id, sorter_y, sorter_x)
         if not input_sources:
@@ -1824,6 +2039,11 @@ def build_capacity_graph_for_item(item_id: int):
             output_edge = sorter_output_edge_info(item_id, sorter_y, sorter_x, target_y, target_x)
             if output_edge is None:
                 continue
+
+            target_block = block_covering_cell(target_y, target_x)
+            if target_block is not None and is_gate_block_id(target_block.block_ID):
+                if not gate_accepts_input_from(item_id, target_y, target_x, sorter_y, sorter_x):
+                    continue
 
             output_capacity, output_rotation, output_strength = output_edge
             if output_capacity <= 1e-12:
@@ -1958,10 +2178,11 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
         incoming_by_gate: dict[tuple[int, int], list[tuple[int, int, float]]] = defaultdict(list)
         for source_y, source_x, edge in iter_non_empty_edges(item_grid):
             for target_y, target_x, flow, _rotation, _strength in list(iter_edge_flows(edge)):
-                if flow > 1e-12 and foot_print_map[target_y][target_x].block_ID == BLOCK_ID_overflow_gate:
+                target_block = block_covering_cell(target_y, target_x)
+                if flow > 1e-12 and target_block is not None and is_gate_block_id(target_block.block_ID):
                     incoming_by_gate[(target_y, target_x)].append((source_y, source_x, flow))
 
-        for gate_y, gate_x in positions_for_block(BLOCK_ID_overflow_gate):
+        for gate_y, gate_x in all_gate_positions():
             gate_edge = item_grid[gate_y][gate_x]
             if not gate_edge.flow_destinations:
                 continue
@@ -1975,7 +2196,12 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
 
                 supported_by_strength: dict[int, float] = defaultdict(float)
                 for source_y, source_x, incoming_flow in incoming_flows:
-                    if (target_y, target_x) not in overflow_gate_destinations(item_id, gate_y, gate_x, source_y, source_x):
+                    source_destinations = {
+                        target
+                        for group in gate_destination_groups(item_id, gate_y, gate_x, source_y, source_x)
+                        for target in group
+                    }
+                    if (target_y, target_x) not in source_destinations:
                         continue
 
                     source_block = block_covering_cell(source_y, source_x)
@@ -1983,7 +2209,7 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
                         continue
 
                     adjusted_strength = strength
-                    if source_block.block_ID in (BLOCK_ID_sorter, BLOCK_ID_overflow_gate):
+                    if is_sorter_block_id(source_block.block_ID) or is_gate_block_id(source_block.block_ID):
                         adjusted_strength = max(strength - 1, 0)
                     supported_by_strength[adjusted_strength] += incoming_flow
 
