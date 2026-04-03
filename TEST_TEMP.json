@@ -1,0 +1,24 @@
+{
+  "test_cases": [
+    {
+      "placements": [
+        { "y": 4, "x": 2, "block_id": 129, "rotation": 0, "config": 6 },
+        { "y": 3, "x": 2, "block_id": 43, "rotation": 0, "config": 6 },
+        { "y": 2, "x": 2, "block_id": 54, "rotation": 0, "config": 0 },
+        { "y": 2, "x": 4, "block_id": 130, "rotation": 0, "config": 0 },
+        { "y": 2, "x": 0, "block_id": 130, "rotation": 0, "config": 0 },
+        { "y": 0, "x": 2, "block_id": 130, "rotation": 0, "config": 0 },
+        { "y": 2, "x": 1, "block_id": 42, "rotation": 2, "config": 0 },
+        { "y": 2, "x": 3, "block_id": 42, "rotation": 3, "config": 0 },
+        { "y": 1, "x": 2, "block_id": 42, "rotation": 0, "config": 0 }
+
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [1, 2], "to": [0, 2], "flow": 3, "rotation": 0, "strength": 2 },
+        { "item_id": 6, "from": [2, 1], "to": [2, 0], "flow": 4, "rotation": 2, "strength": 2 },
+        
+        { "item_id": 6, "from": [2, 3], "to": [2, 4], "flow": 4, "rotation": 3, "strength": 2 }
+      ]
+    }
+  ]
+}

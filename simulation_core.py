@@ -489,11 +489,12 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.inputs = [(1, 10000.0),(2, 10000.0),(3, 10000.0),(4, 10000.0),(5, 10000.0),(6, 10000.0),(7, 10000.0),(8, 10000.0),(9, 10000.0),(10, 10000.0),(11, 10000.0),(12, 10000.0),(13, 10000.0),(14, 10000.0),(15, 10000.0),(16, 10000.0),(17, 10000.0),(18, 10000.0),(19, 10000.0),(20, 10000.0)]
     
 
-    if block_ID == BLOCK_ID_conveyor:
+    if block_ID in (BLOCK_ID_conveyor, BLOCK_ID_titanium_conveyor):
         b.size = 1
         b.is_factory = False
         b.can_be_unloaded = False
-        b.inputs = [(1, 4.0),(2, 4.0),(3, 4.0),(4, 4.0),(5, 4.0),(6, 4.0),(7, 4.0),(8, 4.0),(9, 4.0),(10, 4.0),(11, 4.0),(12, 4.0),(13, 4.0),(14, 4.0),(15, 4.0),(16, 4.0),(17, 4.0),(18, 4.0),(19, 4.0),(20, 4.0)]
+        conveyor_speed = 11.0 if block_ID == BLOCK_ID_titanium_conveyor else 4.0
+        b.inputs = [(1, conveyor_speed),(2, conveyor_speed),(3, conveyor_speed),(4, conveyor_speed),(5, conveyor_speed),(6, conveyor_speed),(7, conveyor_speed),(8, conveyor_speed),(9, conveyor_speed),(10, conveyor_speed),(11, conveyor_speed),(12, conveyor_speed),(13, conveyor_speed),(14, conveyor_speed),(15, conveyor_speed),(16, conveyor_speed),(17, conveyor_speed),(18, conveyor_speed),(19, conveyor_speed),(20, conveyor_speed)]
 
     if block_ID in (BLOCK_ID_overflow_gate, BLOCK_ID_underflow_gate):
         b.size = 1
@@ -585,7 +586,7 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
 
 
 
-    if b.block_ID == BLOCK_ID_conveyor:
+    if b.block_ID in (BLOCK_ID_conveyor, BLOCK_ID_titanium_conveyor):
         for input in b.inputs:
             item_id, amount = input
 
@@ -819,6 +820,16 @@ def ascii_footprint(foot_print_map: List[List[Block]]) -> str:
                     footprint_ascii[y][x] =  " >"
                 elif block.rotation == ROTATION_LEFT:
                     footprint_ascii[y][x] =  " <"
+            if block.block_ID == BLOCK_ID_titanium_conveyor:
+                if block.rotation == ROTATION_DOWN:
+                    footprint_ascii[y][x] =  "vv"
+                elif block.rotation == ROTATION_UP:
+                    footprint_ascii[y][x] =  "^^"
+                elif block.rotation == ROTATION_RIGHT:
+                    footprint_ascii[y][x] =  ">>"
+                elif block.rotation == ROTATION_LEFT:
+                    footprint_ascii[y][x] =  "<<"
+
             if block.block_ID == BLOCK_ID_bridge_conveyor:
                 if block.rotation == ROTATION_DOWN: 
                     footprint_ascii[y][x] =  "v"+str(block.config)
@@ -927,7 +938,7 @@ def block_covering_cell(y: int, x: int) -> Block | None:
 
 def conveyor_output_cell(block: Block) -> tuple[int, int] | None:
     y, x = block.position
-    if block.block_ID != BLOCK_ID_conveyor:
+    if block.block_ID not in (BLOCK_ID_conveyor, BLOCK_ID_titanium_conveyor):
         return None
     if block.rotation == ROTATION_LEFT and x > 0:
         return (y, x - 1)
@@ -969,6 +980,10 @@ def is_gate_block_id(block_id: int) -> bool:
     return block_id in (BLOCK_ID_overflow_gate, BLOCK_ID_underflow_gate)
 
 
+def is_conveyor_block_id(block_id: int) -> bool:
+    return block_id in (BLOCK_ID_conveyor, BLOCK_ID_titanium_conveyor)
+
+
 def all_sorter_positions() -> list[tuple[int, int]]:
     return sorted({
         *positions_for_block(BLOCK_ID_sorter),
@@ -997,7 +1012,7 @@ def conveyor_effective_output_capacity(
         return 0.0
 
     conveyor_block = block_covering_cell(conveyor_y, conveyor_x)
-    if conveyor_block is None or conveyor_block.block_ID != BLOCK_ID_conveyor:
+    if conveyor_block is None or not is_conveyor_block_id(conveyor_block.block_ID):
         return 0.0
 
     conveyor_capacity = block_item_input_capacity(conveyor_block, item_id)
@@ -1024,7 +1039,7 @@ def conveyor_effective_output_capacity(
         source_capacity = 0.0
         if source_block.block_ID == BLOCK_ID_item_source:
             source_capacity = block_item_output_capacity(source_block, item_id)
-        elif source_block.block_ID == BLOCK_ID_conveyor:
+        elif is_conveyor_block_id(source_block.block_ID):
             if conveyor_output_cell(source_block) != (conveyor_y, conveyor_x):
                 continue
             source_capacity = conveyor_effective_output_capacity(item_id, source_y, source_x, next_seen)
@@ -1224,7 +1239,7 @@ def sorter_source_edge_info(
             return None
         return source_capacity, rotation, 2
 
-    if source_block.block_ID == BLOCK_ID_conveyor:
+    if is_conveyor_block_id(source_block.block_ID):
         if conveyor_output_cell(source_block) != (sorter_y, sorter_x):
             return None
         source_capacity = conveyor_effective_output_capacity(item_id, source_y, source_x, seen)
@@ -1502,6 +1517,43 @@ def gate_routes_to_target(
     )
 
 
+def gate_source_output_capacity_to_target(
+    item_id: int,
+    source_y: int,
+    source_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    source_block = block_covering_cell(source_y, source_x)
+    if source_block is None:
+        return 0.0
+
+    if is_conveyor_block_id(source_block.block_ID):
+        if conveyor_output_cell(source_block) != (target_y, target_x):
+            return 0.0
+        return conveyor_effective_output_capacity(item_id, source_y, source_x, seen)
+
+    if is_sorter_block_id(source_block.block_ID):
+        sorter_edge = sorter_output_edge_info(item_id, source_y, source_x, target_y, target_x, seen)
+        if sorter_edge is None or sorter_edge[2] <= 0:
+            return 0.0
+        return float(sorter_edge[0])
+
+    if is_gate_block_id(source_block.block_ID):
+        if not gate_routes_to_target(item_id, source_y, source_x, target_y, target_x, seen):
+            return 0.0
+        return gate_output_capacity_to_target(item_id, source_y, source_x, target_y, target_x, seen)
+
+    if source_block.is_factory:
+        return factory_output_capacity_if_powered(source_block, item_id)
+
+    for output_item_id, amount in source_block.outputs:
+        if output_item_id == item_id:
+            return float(amount)
+    return 0.0
+
+
 def gate_primary_input(
     item_id: int,
     gate_y: int,
@@ -1531,38 +1583,27 @@ def gate_primary_input(
             continue
 
         candidate_priority = -1
-        candidate_flow = 0.0
-        if source_block.block_ID == BLOCK_ID_conveyor:
-            if conveyor_output_cell(source_block) != (gate_y, gate_x):
-                continue
+        candidate_flow = gate_source_output_capacity_to_target(
+            item_id,
+            incoming_y,
+            incoming_x,
+            gate_y,
+            gate_x,
+            next_seen,
+        )
+        if candidate_flow <= 1e-12:
+            continue
+
+        if is_conveyor_block_id(source_block.block_ID):
             candidate_priority = 2
-            candidate_flow = float(edge[0])
         elif is_sorter_block_id(source_block.block_ID):
-            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
-            if sorter_edge is None or sorter_edge[2] <= 0:
-                continue
             candidate_priority = 2
-            candidate_flow = float(sorter_edge[0])
         elif is_gate_block_id(source_block.block_ID):
             candidate_priority = 1
-            candidate_flow = float(edge[0])
-            if candidate_flow <= 1e-12:
-                continue
-            if (incoming_y, incoming_x) not in next_seen and not gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen):
-                continue
         elif source_block.is_factory:
             candidate_priority = 3
-            candidate_flow = factory_output_capacity_if_powered(source_block, item_id)
-            if candidate_flow <= 1e-12:
-                continue
         else:
             candidate_priority = 3
-            for output_item_id, amount in source_block.outputs:
-                if output_item_id == item_id:
-                    candidate_flow = float(amount)
-                    break
-            if candidate_flow <= 1e-12:
-                continue
 
         candidate_score = (candidate_priority, candidate_flow)
         if candidate_score > best_score:
@@ -1639,41 +1680,18 @@ def gate_incoming_capacity(
 
     total_incoming = 0.0
     for incoming_y, incoming_x in items_in[item_id][gate_y][gate_x].destinations:
-        source_block = block_covering_cell(incoming_y, incoming_x)
-        if source_block is None:
-            continue
-
         edge = get_best_destination_entry(items_in[item_id][gate_y][gate_x], incoming_y, incoming_x)
         if edge is None:
             continue
 
-        if source_block.block_ID == BLOCK_ID_conveyor:
-            if conveyor_output_cell(source_block) != (gate_y, gate_x):
-                continue
-            total_incoming += float(edge[0])
-            continue
-
-        if is_sorter_block_id(source_block.block_ID):
-            sorter_edge = sorter_output_edge_info(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen)
-            if sorter_edge is None or sorter_edge[2] <= 0:
-                continue
-            total_incoming += float(sorter_edge[0])
-            continue
-
-        if is_gate_block_id(source_block.block_ID):
-            if (incoming_y, incoming_x) not in next_seen and not gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen):
-                continue
-            total_incoming += float(edge[0])
-            continue
-
-        if source_block.is_factory:
-            source_output = factory_output_capacity_if_powered(source_block, item_id)
-        else:
-            source_output = 0.0
-            for output_item_id, amount in source_block.outputs:
-                if output_item_id == item_id:
-                    source_output = float(amount)
-                    break
+        source_output = gate_source_output_capacity_to_target(
+            item_id,
+            incoming_y,
+            incoming_x,
+            gate_y,
+            gate_x,
+            next_seen,
+        )
         if source_output <= 1e-12:
             continue
         total_incoming += source_output
@@ -1697,6 +1715,43 @@ def gate_total_output_capacity(
             total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen)
 
     return min(total_capacity, gate_incoming_capacity(item_id, gate_y, gate_x, seen))
+
+
+def distribute_gate_group_capacity(
+    deliverable_capacity: float,
+    capacities_by_target: dict[tuple[int, int], float],
+) -> dict[tuple[int, int], float]:
+    remaining_capacity = deliverable_capacity
+    remaining_targets = {
+        target: capacity
+        for target, capacity in capacities_by_target.items()
+        if capacity > 1e-12
+    }
+    allocated_by_target: dict[tuple[int, int], float] = {}
+
+    while remaining_targets and remaining_capacity > 1e-12:
+        equal_share = remaining_capacity / len(remaining_targets)
+        distributed = 0.0
+        next_remaining_targets: dict[tuple[int, int], float] = {}
+
+        for target in sorted(remaining_targets):
+            target_remaining_capacity = remaining_targets[target]
+            allocated = min(target_remaining_capacity, equal_share)
+            if allocated > 1e-12:
+                allocated_by_target[target] = allocated_by_target.get(target, 0.0) + allocated
+                distributed += allocated
+
+            leftover_capacity = target_remaining_capacity - allocated
+            if leftover_capacity > 1e-12:
+                next_remaining_targets[target] = leftover_capacity
+
+        if distributed <= 1e-12:
+            break
+
+        remaining_capacity -= distributed
+        remaining_targets = next_remaining_targets
+
+    return allocated_by_target
 
 
 def gate_output_capacity_to_target(
@@ -1737,8 +1792,9 @@ def gate_output_capacity_to_target(
             continue
 
         deliverable_capacity = min(group_capacity, remaining_capacity)
-        if (target_y, target_x) in capacities_by_target:
-            return min(capacities_by_target[(target_y, target_x)], deliverable_capacity)
+        allocated_by_target = distribute_gate_group_capacity(deliverable_capacity, capacities_by_target)
+        if (target_y, target_x) in allocated_by_target:
+            return allocated_by_target[(target_y, target_x)]
 
         remaining_capacity -= deliverable_capacity
         if remaining_capacity <= 1e-12:
@@ -1959,7 +2015,7 @@ def build_capacity_graph_for_item(item_id: int):
                     consumes_item = any(input_item_id == item_id for input_item_id, _amount in source_block.inputs)
                     if consumes_item and source_block is not destination_block:
                         continue
-                if source_block is not None and source_block.block_ID == BLOCK_ID_conveyor:
+                if source_block is not None and is_conveyor_block_id(source_block.block_ID):
                     conveyor_destination = conveyor_output_cell(source_block)
                     if conveyor_destination != (y, x):
                         continue
@@ -2029,15 +2085,25 @@ def build_capacity_graph_for_item(item_id: int):
                     strength,
                 )
             else:
+                allocated_by_target = distribute_gate_group_capacity(
+                    deliverable_capacity,
+                    {
+                        target: target_capacity
+                        for target, (target_capacity, _rotation, _strength) in capacities_by_target.items()
+                    },
+                )
                 group_node = next_virtual_node
                 next_virtual_node += 1
                 for target_y, target_x in sorted(capacities_by_target):
                     target_capacity, rotation, strength = capacities_by_target[(target_y, target_x)]
+                    allocated_capacity = allocated_by_target.get((target_y, target_x), 0.0)
+                    if allocated_capacity <= 1e-12:
+                        continue
                     destination = node_id(target_y, target_x)
                     add_capacity_edge(
                         group_node,
                         destination,
-                        target_capacity,
+                        min(target_capacity, allocated_capacity),
                         rotation,
                         strength,
                         (source, destination),
