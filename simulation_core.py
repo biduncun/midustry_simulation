@@ -750,43 +750,21 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
             if terminal_outputs and (b.config > 0 or upstream_bridge_count > 0):
                 for item_id, amount in b.inputs:
                     terminal_output_amount = min(55.0, amount * (max(1, upstream_bridge_count) if b.config > 0 else upstream_bridge_count))
-                    target_capacities: list[tuple[int, int, int, float]] = []
-                    for target_y, target_x, target_rotation in terminal_outputs:
-                        target_block = block_covering_cell(target_y, target_x)
-                        target_capacity = 0.0
-                        if target_block is not None:
-                            for input_item_id, input_amount in target_block.inputs:
-                                if input_item_id == item_id:
-                                    target_capacity = float(input_amount)
-                                    break
-                        if target_capacity > 1e-12:
-                            target_capacities.append((target_y, target_x, target_rotation, target_capacity))
+                    target_infos = bridge_terminal_target_infos(b, item_id)
 
-                    if not target_capacities:
+                    if not target_infos:
                         continue
 
-                    remaining_flow = terminal_output_amount
-                    remaining_indexes = list(range(len(target_capacities)))
-                    allocations = [0.0 for _ in target_capacities]
-                    while remaining_flow > 1e-12 and remaining_indexes:
-                        share = remaining_flow / len(remaining_indexes)
-                        next_remaining_indexes: list[int] = []
-                        distributed_flow = 0.0
-                        for index in remaining_indexes:
-                            _target_y, _target_x, _target_rotation, target_capacity = target_capacities[index]
-                            allocation = min(share, target_capacity - allocations[index])
-                            if allocation <= 1e-12:
-                                continue
-                            allocations[index] += allocation
-                            distributed_flow += allocation
-                            if target_capacity - allocations[index] > 1e-12:
-                                next_remaining_indexes.append(index)
-                        if distributed_flow <= 1e-12:
-                            break
-                        remaining_flow -= distributed_flow
-                        remaining_indexes = next_remaining_indexes
+                    allocated_by_target = distribute_bridge_output_capacity(
+                        terminal_output_amount,
+                        {
+                            (target_y, target_x): target_capacity
+                            for target_y, target_x, _target_rotation, target_capacity in target_infos
+                        },
+                    )
 
-                    for allocation, (target_y, target_x, target_rotation, _target_capacity) in zip(allocations, target_capacities):
+                    for target_y, target_x, target_rotation, _target_capacity in target_infos:
+                        allocation = allocated_by_target.get((target_y, target_x), 0.0)
                         if allocation <= 1e-12:
                             continue
                         connection_map_out_item[item_id][y][x].add_destination(
@@ -1209,11 +1187,11 @@ def bridge_accepts_local_input(bridge_block: Block, delta_y: int, delta_x: int) 
     return (delta_y, delta_x) != (step_y, step_x)
 
 
-def distribute_bridge_output_capacity(
+def distribute_capped_equal_share(
     deliverable_capacity: float,
     capacities_by_target: dict[tuple[int, int], float],
 ) -> dict[tuple[int, int], float]:
-    """Split flow equally, then redistribute leftovers from capped branches."""
+    """Allocate flow equally, then redistribute leftovers from capped targets."""
     remaining_capacity = deliverable_capacity
     remaining_targets = {
         target: capacity
@@ -1245,6 +1223,31 @@ def distribute_bridge_output_capacity(
         remaining_targets = next_remaining_targets
 
     return allocated_by_target
+
+
+def bridge_terminal_target_infos(
+    bridge_block: Block,
+    item_id: int,
+) -> list[tuple[int, int, int, float]]:
+    """Return reachable terminal bridge targets with their per-item capacities."""
+    target_infos: list[tuple[int, int, int, float]] = []
+    for target_y, target_x, target_rotation in bridge_terminal_outputs(bridge_block):
+        target_block = block_covering_cell(target_y, target_x)
+        if target_block is None:
+            continue
+        target_capacity = block_item_input_capacity(target_block, item_id)
+        if target_capacity <= 1e-12:
+            continue
+        target_infos.append((target_y, target_x, target_rotation, target_capacity))
+    return target_infos
+
+
+def distribute_bridge_output_capacity(
+    deliverable_capacity: float,
+    capacities_by_target: dict[tuple[int, int], float],
+) -> dict[tuple[int, int], float]:
+    """Split flow equally, then redistribute leftovers from capped branches."""
+    return distribute_capped_equal_share(deliverable_capacity, capacities_by_target)
 
 
 def bridge_output_targets(bridge_block: Block) -> list[tuple[int, int]]:
@@ -2587,29 +2590,7 @@ def distribute_gate_group_capacity(
             remaining_capacity -= allocated
         return allocated_by_target
 
-    while remaining_targets and remaining_capacity > 1e-12:
-        equal_share = remaining_capacity / len(remaining_targets)
-        distributed = 0.0
-        next_remaining_targets: dict[tuple[int, int], float] = {}
-
-        for target in sorted(remaining_targets):
-            target_remaining_capacity = remaining_targets[target]
-            allocated = min(target_remaining_capacity, equal_share)
-            if allocated > 1e-12:
-                allocated_by_target[target] = allocated_by_target.get(target, 0.0) + allocated
-                distributed += allocated
-
-            leftover_capacity = target_remaining_capacity - allocated
-            if leftover_capacity > 1e-12:
-                next_remaining_targets[target] = leftover_capacity
-
-        if distributed <= 1e-12:
-            break
-
-        remaining_capacity -= distributed
-        remaining_targets = next_remaining_targets
-
-    return allocated_by_target
+    return distribute_capped_equal_share(deliverable_capacity, capacities_by_target)
 
 
 def gate_output_capacity_to_target(
@@ -2870,15 +2851,10 @@ def source_output_edge_info(
             if incoming_capacity <= 1e-12:
                 return None
 
-            capacities_by_target: dict[tuple[int, int], float] = {}
-            for bridge_target_y, bridge_target_x in bridge_output_targets(source_block):
-                target_block = block_covering_cell(bridge_target_y, bridge_target_x)
-                if target_block is None:
-                    continue
-                target_capacity = block_item_input_capacity(target_block, item_id)
-                if target_capacity <= 1e-12:
-                    continue
-                capacities_by_target[(bridge_target_y, bridge_target_x)] = target_capacity
+            capacities_by_target = {
+                (bridge_target_y, bridge_target_x): target_capacity
+                for bridge_target_y, bridge_target_x, _target_rotation, target_capacity in bridge_terminal_target_infos(source_block, item_id)
+            }
 
             allocated_by_target = distribute_bridge_output_capacity(
                 min(incoming_capacity, sum(capacities_by_target.values())),
