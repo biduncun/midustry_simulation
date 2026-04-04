@@ -129,7 +129,7 @@
         { "y": 5, "x": 3, "block_id": 130, "rotation": 0, "config": 0 }
       ],
       "expected_flow": [
-        { "item_id": 6, "from": [4, 3], "to": [5, 3], "flow": 1000, "rotation": 1, "strength": 1 },
+        { "item_id": 6, "from": [4, 3], "to": [4, 4], "flow": 13, "rotation": 3, "strength": 1 },
 
         { "item_id": 4, "from": [4, 3], "to": [5, 3], "flow": 1000, "rotation": 1, "strength": 1 }
       

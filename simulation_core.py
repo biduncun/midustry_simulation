@@ -1,6 +1,25 @@
+"""Core Mindustry-style flow simulation.
+
+This file does two main things:
+1. Build a static connection picture from the placed blocks.
+2. Solve actual per-item flow by turning those connections into capacity graphs
+   and running maxflow over each connected component.
+
+Most of the complexity lives in the routing rules around sorters, gates,
+junctions, bridges, clogging, and size-2 factories. The helpers below mostly
+answer one of these questions:
+- Can this block legally send an item to that neighbor?
+- How much of that path is still usable downstream?
+- If a block splits flow, how should limited branches change the split?
+"""
+
 from collections import defaultdict, deque
 import json
 from typing import List
+
+# ---------------------------------------------------------------------------
+# Domain constants used by the tests and the simulation model.
+# ---------------------------------------------------------------------------
 
 #item ID:   
 ITEM_ID_graphite = 4
@@ -39,9 +58,12 @@ GRID_W = 12
 GRID_H = 12
 
 factory_input_reachability_cache: dict[int, set[int]] = {}
+factory_effective_input_capacity_cache: dict[tuple[int, int, int], float] = {}
+factory_effective_input_capacity_in_progress: set[tuple[int, int, int]] = set()
 reachability_build_depth = 0
 
 class Block:
+    """Placed block with precomputed behavior metadata."""
     __slots__ = ("block_ID", "inputs", "outputs", "size", "config", "rotation", "position", "can_be_unloaded", "is_factory")
 
     def __init__(self):
@@ -60,6 +82,7 @@ EMPTY_BLOCK = Block()
 
 
 def covered_cells_for_block(block: Block) -> list[tuple[int, int]]:
+    """Return every grid cell occupied by a block."""
     if block.block_ID == -1:
         return []
 
@@ -92,6 +115,7 @@ class SparseBlockRowProxy:
 
 
 class SparseBlockGrid:
+    """Sparse placement grid plus a footprint lookup for size-2 blocks."""
     __slots__ = ("_data", "_positions_by_block_id", "_coverage")
 
     def __init__(self):
@@ -148,6 +172,7 @@ foot_print_map = SparseBlockGrid()
 
 
 class Out_going_edge:
+    """Static edge candidates plus realized flow for one cell/item pair."""
     __slots__ = ("destinations", "flow_destinations")
 
     def __init__(self):
@@ -439,7 +464,10 @@ def create_empty_int_map():
 
 
 def reset_state() -> None:
-    global foot_print_map, items_in, items_out, liquids_in, liquids_out, test, factory_input_reachability_cache, reachability_build_depth
+    """Reset the global sparse grids and all routing caches."""
+    global foot_print_map, items_in, items_out, liquids_in, liquids_out, test
+    global factory_input_reachability_cache, factory_effective_input_capacity_cache
+    global factory_effective_input_capacity_in_progress, reachability_build_depth
     foot_print_map = SparseBlockGrid()
     items_in = create_empty_flow_map()
     items_out = create_empty_flow_map()
@@ -447,6 +475,8 @@ def reset_state() -> None:
     liquids_out = create_empty_flow_map()
     test = create_empty_int_map()
     factory_input_reachability_cache = {}
+    factory_effective_input_capacity_cache = {}
+    factory_effective_input_capacity_in_progress = set()
     reachability_build_depth = 0
 
 def clear_connection_map(connection_map: List[List[List[Out_going_edge]]]) -> None:
@@ -464,6 +494,11 @@ def rebuild_item_connection_maps(
     connection_map_in_item: List[List[List[Out_going_edge]]],
     connection_map_out_item: List[List[List[Out_going_edge]]],
 ) -> None:
+    """Rebuild the raw per-block connection maps from scratch.
+
+    This is the geometry/static-wiring phase before higher-level routing rules are
+    applied.
+    """
     clear_connection_map(connection_map_in_item)
     clear_connection_map(connection_map_out_item)
 
@@ -471,6 +506,7 @@ def rebuild_item_connection_maps(
         create_connection_map_per_block(block, connection_map_in_item, connection_map_out_item)
 
 def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_print_map: List[List[Block]], items_in: List[List[List[Out_going_edge]]], items_out: List[List[List[Out_going_edge]]]):
+    """Place one block and refresh the raw connection maps."""
     b = Block()
     b.block_ID = block_ID
     b.rotation = rotation
@@ -537,6 +573,7 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
 
  
 def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[List[Out_going_edge]]], connection_map_out_item: List[List[List[Out_going_edge]]]):
+    """Populate the local input/output edges contributed by one block."""
     if b.is_factory:
         for input in b.inputs:
             item_id, amount = input
@@ -880,6 +917,10 @@ def ascii_flow(connection_map: List[List[List[Out_going_edge]]]) -> str:
     return "\n".join(lines) if lines else "(no flow)"
 
 
+# ---------------------------------------------------------------------------
+# Grid/node helpers and block classification.
+# ---------------------------------------------------------------------------
+
 def node_id(y: int, x: int) -> int:
     return y * GRID_W + x
 
@@ -960,6 +1001,47 @@ def block_item_input_capacity(block: Block, item_id: int) -> float:
     return 0.0
 
 
+def factory_effective_input_capacity(block: Block, item_id: int) -> float:
+    """Return the factory input demand that is actually usable right now."""
+    raw_capacity = block_item_input_capacity(block, item_id)
+    if raw_capacity <= 1e-12 or not block.is_factory:
+        return raw_capacity
+
+    cache_key = (block.position[0], block.position[1], item_id)
+    cached_capacity = factory_effective_input_capacity_cache.get(cache_key)
+    if cached_capacity is not None:
+        return cached_capacity
+    if cache_key in factory_effective_input_capacity_in_progress:
+        return raw_capacity
+
+    factory_effective_input_capacity_in_progress.add(cache_key)
+    try:
+        effective_capacity = raw_capacity
+
+        if block.block_ID == BLOCK_ID_graph_press and item_id == ITEM_ID_coal:
+            graphite_output_capacity = block_item_output_capacity(block, ITEM_ID_graphite)
+            if graphite_output_capacity <= 1e-12:
+                effective_capacity = 0.0
+            else:
+                graphite_capacity, graphite_metadata, graphite_edge_aliases = build_capacity_graph_for_item(ITEM_ID_graphite)
+                void_nodes = [node_id(void_y, void_x) for void_y, void_x in positions_for_block(BLOCK_ID_item_void)]
+                graphite_reachable_to_void = graphite_void_reachability(graphite_capacity, void_nodes)
+                graphite_deliverable = estimate_press_graphite_delivery(
+                    block,
+                    graphite_capacity,
+                    graphite_metadata,
+                    graphite_edge_aliases,
+                    graphite_reachable_to_void,
+                    void_nodes,
+                )
+                effective_capacity = min(raw_capacity, (graphite_deliverable / graphite_output_capacity) * raw_capacity)
+
+        factory_effective_input_capacity_cache[cache_key] = effective_capacity
+        return effective_capacity
+    finally:
+        factory_effective_input_capacity_in_progress.discard(cache_key)
+
+
 def block_item_output_capacity(block: Block, item_id: int) -> float:
     for output_item_id, amount in block.outputs:
         if output_item_id == item_id:
@@ -999,12 +1081,17 @@ def all_gate_positions() -> list[tuple[int, int]]:
     })
 
 
+# ---------------------------------------------------------------------------
+# Downstream viability helpers. These answer "can this branch really keep going?"
+# ---------------------------------------------------------------------------
+
 def conveyor_effective_output_capacity(
     item_id: int,
     conveyor_y: int,
     conveyor_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> float:
+    """Effective amount a conveyor can push into its output neighbor."""
     if seen is None:
         seen = set()
 
@@ -1126,6 +1213,7 @@ def distribute_bridge_output_capacity(
     deliverable_capacity: float,
     capacities_by_target: dict[tuple[int, int], float],
 ) -> dict[tuple[int, int], float]:
+    """Split flow equally, then redistribute leftovers from capped branches."""
     remaining_capacity = deliverable_capacity
     remaining_targets = {
         target: capacity
@@ -1449,6 +1537,7 @@ def factory_output_capacity_if_powered(block: Block, item_id: int) -> float:
 
 
 def sorter_candidate_groups(item_id: int, sorter_y: int, sorter_x: int, incoming_y: int, incoming_x: int) -> tuple[list[tuple[int, int]], ...]:
+    """Return the sorter's ordered output options for one incoming direction."""
     sorter_block = foot_print_map[sorter_y][sorter_x]
     delta_y = sorter_y - incoming_y
     delta_x = sorter_x - incoming_x
@@ -1507,6 +1596,7 @@ def sorter_target_edge_info(
     target_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> tuple[float, int, int] | None:
+    """Return the usable capacity/rotation/strength for one sorter branch."""
     if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
         return None
 
@@ -1530,6 +1620,28 @@ def sorter_target_edge_info(
         return None
 
     edge_flow, _edge_rotation, edge_strength = edge
+    if is_gate_block_id(target_block.block_ID):
+        target_seen = set() if seen is None else set(seen)
+        target_seen.discard((target_y, target_x))
+        if not gate_has_valid_output(item_id, target_y, target_x, sorter_y, sorter_x, target_seen):
+            return None
+        edge_flow = min(
+            float(edge_flow),
+            gate_routable_output_capacity_from_input(item_id, target_y, target_x, sorter_y, sorter_x, target_seen),
+        )
+        if edge_flow <= 1e-12:
+            return None
+    elif is_conveyor_block_id(target_block.block_ID):
+        edge_flow = min(
+            float(edge_flow),
+            conveyor_routable_capacity_from_input(item_id, sorter_y, sorter_x, target_y, target_x),
+        )
+        if edge_flow <= 1e-12:
+            return None
+    if target_block.is_factory:
+        edge_flow = min(float(edge_flow), factory_effective_input_capacity(target_block, item_id))
+        if edge_flow <= 1e-12:
+            return None
     return float(edge_flow), rotation, edge_strength
 
 
@@ -1645,6 +1757,7 @@ def sorter_output_edge_info(
     target_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> tuple[float, int, int] | None:
+    """Compute realized sorter output for one target after split allocation."""
     if seen is None:
         seen = set()
 
@@ -1652,7 +1765,7 @@ def sorter_output_edge_info(
     if sorter in seen:
         return None
 
-    target_edge = sorter_target_edge_info(item_id, sorter_y, sorter_x, target_y, target_x)
+    target_edge = sorter_target_edge_info(item_id, sorter_y, sorter_x, target_y, target_x, seen)
     if target_edge is None:
         return None
 
@@ -1660,7 +1773,7 @@ def sorter_output_edge_info(
     next_seen = set(seen)
     next_seen.add(sorter)
 
-    total_source_capacity = 0.0
+    allocated_target_capacity = 0.0
     output_strength = -1
     for source_y, source_x, source_capacity, _source_rotation, source_strength in sorter_input_sources(
         item_id,
@@ -1682,13 +1795,43 @@ def sorter_output_edge_info(
         if (target_y, target_x) not in output_targets:
             continue
 
-        total_source_capacity += source_capacity / len(output_targets)
+        # Allocate this single source across its valid targets with the same
+        # equal-then-redistribute rule used by the other splitters.
+        capacities_by_target: dict[tuple[int, int], float] = {}
+        for output_target_y, output_target_x in output_targets:
+            output_target_edge = sorter_target_edge_info(
+                item_id,
+                sorter_y,
+                sorter_x,
+                output_target_y,
+                output_target_x,
+                next_seen,
+            )
+            if output_target_edge is None:
+                continue
+            output_target_capacity, _output_rotation, _output_strength = output_target_edge
+            if output_target_capacity <= 1e-12:
+                continue
+            capacities_by_target[(output_target_y, output_target_x)] = output_target_capacity
+
+        if not capacities_by_target:
+            continue
+
+        allocated_by_target = distribute_bridge_output_capacity(
+            min(source_capacity, sum(capacities_by_target.values())),
+            capacities_by_target,
+        )
+        target_allocation = allocated_by_target.get((target_y, target_x), 0.0)
+        if target_allocation <= 1e-12:
+            continue
+
+        allocated_target_capacity += target_allocation
         output_strength = max(output_strength, max(source_strength - 1, 0))
 
-    if total_source_capacity <= 1e-12 or output_strength < 0:
+    if allocated_target_capacity <= 1e-12 or output_strength < 0:
         return None
 
-    return min(total_source_capacity, target_capacity), target_rotation, output_strength
+    return min(allocated_target_capacity, target_capacity), target_rotation, output_strength
 
 
 def gate_candidate_groups(
@@ -1698,6 +1841,7 @@ def gate_candidate_groups(
     incoming_y: int,
     incoming_x: int,
 ) -> tuple[list[tuple[int, int]], ...]:
+    """Return the gate's preferred output groups for one incoming direction."""
     dy = gate_y - incoming_y
     dx = gate_x - incoming_x
     straight = (gate_y + dy, gate_x + dx)
@@ -1728,6 +1872,13 @@ def gate_target_edge_info(
     if rotation is None:
         return None
 
+    if is_sorter_block_id(target_block.block_ID):
+        target_seen = set() if seen is None else set(seen)
+        target_seen.discard((target_y, target_x))
+        if not sorter_has_valid_output(item_id, target_y, target_x, gate_y, gate_x, target_seen):
+            return None
+        return SORTER_TRANSFER_CAPACITY, rotation, 2
+
     edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
     if edge is None:
         return None
@@ -1739,6 +1890,10 @@ def gate_target_edge_info(
             return None
 
     edge_flow, _edge_rotation, edge_strength = edge
+    if target_block.is_factory:
+        edge_flow = min(float(edge_flow), factory_effective_input_capacity(target_block, item_id))
+        if edge_flow <= 1e-12:
+            return None
     return float(edge_flow), rotation, edge_strength
 
 
@@ -1939,6 +2094,7 @@ def gate_routable_output_capacity_from_input(
     incoming_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> float:
+    """How much flow can leave this gate for one specific incoming side?"""
     source_block = block_covering_cell(incoming_y, incoming_x)
     source_strength_penalty = 0
     if source_block is not None and (is_sorter_block_id(source_block.block_ID) or is_gate_block_id(source_block.block_ID)):
@@ -1946,6 +2102,7 @@ def gate_routable_output_capacity_from_input(
 
     total_capacity = 0.0
     for group in gate_destination_groups(item_id, gate_y, gate_x, incoming_y, incoming_x, seen):
+        capacities_by_target: dict[tuple[int, int], float] = {}
         for target_y, target_x in group:
             target_block = block_covering_cell(target_y, target_x)
             if target_block is None:
@@ -1967,11 +2124,308 @@ def gate_routable_output_capacity_from_input(
                     target_capacity,
                     gate_routable_output_capacity_from_input(item_id, target_y, target_x, gate_y, gate_x, next_seen),
                 )
+            elif is_conveyor_block_id(target_block.block_ID):
+                target_capacity = min(
+                    target_capacity,
+                    conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x),
+                )
 
             if target_capacity > 1e-12:
-                total_capacity += target_capacity
+                capacities_by_target[(target_y, target_x)] = target_capacity
+
+        total_capacity += gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
     return total_capacity
+
+
+def conveyor_routable_capacity_from_input(
+    item_id: int,
+    incoming_y: int,
+    incoming_x: int,
+    conveyor_y: int,
+    conveyor_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    """Trace a conveyor chain forward until a real routing decision is reached."""
+    if seen is None:
+        seen = set()
+
+    conveyor = (conveyor_y, conveyor_x)
+    if conveyor in seen:
+        return 0.0
+
+    conveyor_block = block_covering_cell(conveyor_y, conveyor_x)
+    if conveyor_block is None or not is_conveyor_block_id(conveyor_block.block_ID):
+        return 0.0
+
+    incoming_edge = get_best_destination_entry(items_in[item_id][conveyor_y][conveyor_x], incoming_y, incoming_x)
+    if incoming_edge is None:
+        return 0.0
+
+    incoming_capacity, _incoming_rotation, _incoming_strength = incoming_edge
+    if incoming_capacity <= 1e-12:
+        return 0.0
+
+    output_cell = conveyor_output_cell(conveyor_block)
+    if output_cell is None:
+        return 0.0
+
+    output_y, output_x = output_cell
+    output_block = block_covering_cell(output_y, output_x)
+    if output_block is None:
+        return 0.0
+
+    next_seen = set(seen)
+    next_seen.add(conveyor)
+
+    if is_conveyor_block_id(output_block.block_ID):
+        downstream_capacity = conveyor_routable_capacity_from_input(
+            item_id,
+            conveyor_y,
+            conveyor_x,
+            output_y,
+            output_x,
+            next_seen,
+        )
+        return min(float(incoming_capacity), downstream_capacity)
+
+    if is_sorter_block_id(output_block.block_ID):
+        if not sorter_has_valid_output(item_id, output_y, output_x, conveyor_y, conveyor_x):
+            return 0.0
+        return float(incoming_capacity)
+
+    downstream_edge = get_best_destination_entry(items_in[item_id][output_y][output_x], conveyor_y, conveyor_x)
+    if downstream_edge is None:
+        return 0.0
+
+    downstream_capacity, _downstream_rotation, _downstream_strength = downstream_edge
+    if output_block.is_factory:
+        downstream_capacity = min(float(downstream_capacity), factory_effective_input_capacity(output_block, item_id))
+    if downstream_capacity <= 1e-12:
+        return 0.0
+
+    if is_gate_block_id(output_block.block_ID):
+        downstream_capacity = min(
+            float(downstream_capacity),
+            gate_routable_output_capacity_from_input(
+                item_id,
+                output_y,
+                output_x,
+                conveyor_y,
+                conveyor_x,
+                set(next_seen),
+            ),
+        )
+    return min(float(incoming_capacity), float(downstream_capacity))
+
+
+def conveyor_terminal_factory_position(
+    item_id: int,
+    incoming_y: int,
+    incoming_x: int,
+    conveyor_y: int,
+    conveyor_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
+    if seen is None:
+        seen = set()
+
+    conveyor = (conveyor_y, conveyor_x)
+    if conveyor in seen:
+        return None
+
+    conveyor_block = block_covering_cell(conveyor_y, conveyor_x)
+    if conveyor_block is None or not is_conveyor_block_id(conveyor_block.block_ID):
+        return None
+
+    output_cell = conveyor_output_cell(conveyor_block)
+    if output_cell is None:
+        return None
+
+    output_y, output_x = output_cell
+    output_block = block_covering_cell(output_y, output_x)
+    if output_block is None:
+        return None
+
+    downstream_edge = get_best_destination_entry(items_in[item_id][output_y][output_x], conveyor_y, conveyor_x)
+    if downstream_edge is None or downstream_edge[0] <= 1e-12:
+        return None
+
+    if output_block.is_factory:
+        if factory_effective_input_capacity(output_block, item_id) <= 1e-12:
+            return None
+        return output_block.position
+
+    next_seen = set(seen)
+    next_seen.add(conveyor)
+    return target_terminal_factory_position(
+        item_id,
+        conveyor_y,
+        conveyor_x,
+        output_y,
+        output_x,
+        next_seen,
+    )
+
+
+def gate_terminal_factory_position_from_input(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    incoming_y: int,
+    incoming_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
+    if seen is None:
+        seen = set()
+
+    gate = (gate_y, gate_x)
+    if gate in seen:
+        return None
+
+    next_seen = set(seen)
+    next_seen.add(gate)
+    common_factory_position: tuple[int, int] | None = None
+
+    for group in gate_destination_groups(item_id, gate_y, gate_x, incoming_y, incoming_x, next_seen):
+        for target_y, target_x in group:
+            factory_position = target_terminal_factory_position(
+                item_id,
+                gate_y,
+                gate_x,
+                target_y,
+                target_x,
+                next_seen,
+            )
+            if factory_position is None:
+                return None
+            if common_factory_position is None:
+                common_factory_position = factory_position
+            elif common_factory_position != factory_position:
+                return None
+
+    return common_factory_position
+
+
+def sorter_terminal_factory_position_from_input(
+    item_id: int,
+    sorter_y: int,
+    sorter_x: int,
+    incoming_y: int,
+    incoming_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
+    if seen is None:
+        seen = set()
+
+    sorter = (sorter_y, sorter_x)
+    if sorter in seen:
+        return None
+
+    next_seen = set(seen)
+    next_seen.add(sorter)
+    common_factory_position: tuple[int, int] | None = None
+
+    for target_y, target_x in sorter_output_destinations(item_id, sorter_y, sorter_x, incoming_y, incoming_x, next_seen):
+        factory_position = target_terminal_factory_position(
+            item_id,
+            sorter_y,
+            sorter_x,
+            target_y,
+            target_x,
+            next_seen,
+        )
+        if factory_position is None:
+            return None
+        if common_factory_position is None:
+            common_factory_position = factory_position
+        elif common_factory_position != factory_position:
+            return None
+
+    return common_factory_position
+
+
+def target_terminal_factory_position(
+    item_id: int,
+    source_y: int,
+    source_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[int, int] | None:
+    target_block = block_covering_cell(target_y, target_x)
+    if target_block is None:
+        return None
+
+    if is_sorter_block_id(target_block.block_ID):
+        return sorter_terminal_factory_position_from_input(item_id, target_y, target_x, source_y, source_x, seen)
+
+    downstream_edge = get_best_destination_entry(items_in[item_id][target_y][target_x], source_y, source_x)
+    if downstream_edge is None or downstream_edge[0] <= 1e-12:
+        return None
+
+    if target_block.is_factory:
+        if factory_effective_input_capacity(target_block, item_id) <= 1e-12:
+            return None
+        return target_block.position
+    if is_conveyor_block_id(target_block.block_ID):
+        return conveyor_terminal_factory_position(item_id, source_y, source_x, target_y, target_x, seen)
+    if is_gate_block_id(target_block.block_ID):
+        return gate_terminal_factory_position_from_input(item_id, target_y, target_x, source_y, source_x, seen)
+    if is_sorter_block_id(target_block.block_ID):
+        return sorter_terminal_factory_position_from_input(item_id, target_y, target_x, source_y, source_x, seen)
+    return None
+
+
+def gate_group_common_factory_position(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    targets: list[tuple[int, int]],
+) -> tuple[int, int] | None:
+    common_factory_position: tuple[int, int] | None = None
+
+    for target_y, target_x in targets:
+        factory_position = target_terminal_factory_position(
+            item_id,
+            gate_y,
+            gate_x,
+            target_y,
+            target_x,
+        )
+        if factory_position is None:
+            return None
+
+        if common_factory_position is None:
+            common_factory_position = factory_position
+        elif common_factory_position != factory_position:
+            return None
+
+    return common_factory_position
+
+
+def gate_group_effective_capacity(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    capacities_by_target: dict[tuple[int, int], float],
+) -> float:
+    """Collapse one gate output group into one effective downstream capacity."""
+    if not capacities_by_target:
+        return 0.0
+
+    total_capacity = sum(capacities_by_target.values())
+    common_factory_position = gate_group_common_factory_position(
+        item_id,
+        gate_y,
+        gate_x,
+        list(capacities_by_target),
+    )
+    if common_factory_position is None:
+        return total_capacity
+
+    factory_block = foot_print_map[common_factory_position[0]][common_factory_position[1]]
+    return min(total_capacity, factory_effective_input_capacity(factory_block, item_id))
 
 
 def gate_target_available_capacity(
@@ -1997,6 +2451,7 @@ def gate_target_available_capacity(
         target_y,
         target_x,
         target_capacity,
+        seen,
     ):
         return 0.0
 
@@ -2011,6 +2466,11 @@ def gate_target_available_capacity(
         target_capacity = min(
             target_capacity,
             gate_routable_output_capacity_from_input(item_id, target_y, target_x, gate_y, gate_x, next_seen),
+        )
+    elif is_conveyor_block_id(target_block.block_ID):
+        target_capacity = min(
+            target_capacity,
+            conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x),
         )
 
     return target_capacity
@@ -2066,8 +2526,13 @@ def gate_total_output_capacity(
 
     total_capacity = 0.0
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
+        capacities_by_target: dict[tuple[int, int], float] = {}
         for target_y, target_x in group:
-            total_capacity += gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen)
+            target_capacity = gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen)
+            if target_capacity <= 1e-12:
+                continue
+            capacities_by_target[(target_y, target_x)] = target_capacity
+        total_capacity += gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
     if not limit_by_incoming:
         return total_capacity
@@ -2078,6 +2543,7 @@ def distribute_gate_group_capacity(
     deliverable_capacity: float,
     capacities_by_target: dict[tuple[int, int], float],
 ) -> dict[tuple[int, int], float]:
+    """Split one gate output group while respecting branch caps."""
     remaining_targets = {
         target: capacity
         for target, capacity in capacities_by_target.items()
@@ -2165,7 +2631,6 @@ def gate_output_capacity_to_target(
     remaining_capacity = incoming_capacity
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
         capacities_by_target: dict[tuple[int, int], float] = {}
-        group_capacity = 0.0
         for group_target_y, group_target_x in group:
             available_capacity = gate_target_available_capacity(
                 item_id,
@@ -2178,7 +2643,8 @@ def gate_output_capacity_to_target(
             if available_capacity <= 1e-12:
                 continue
             capacities_by_target[(group_target_y, group_target_x)] = available_capacity
-            group_capacity += available_capacity
+
+        group_capacity = gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
         if group_capacity <= 1e-12:
             continue
@@ -2255,17 +2721,27 @@ def mixed_gate_output_clogs_transport(
     target_y: int,
     target_x: int,
     target_capacity: float,
+    seen: set[tuple[int, int]] | None = None,
 ) -> bool:
     if target_capacity <= 1e-12:
         return False
+    if seen is None:
+        seen = set()
+
+    gate = (gate_y, gate_x)
+    if gate in seen:
+        return False
+
+    next_seen = set(seen)
+    next_seen.add(gate)
 
     item_count = 0
     total_incoming = 0.0
     for item_id in range(1, len(items_in)):
-        if not gate_routes_to_target(item_id, gate_y, gate_x, target_y, target_x):
+        if not gate_routes_to_target(item_id, gate_y, gate_x, target_y, target_x, next_seen):
             continue
 
-        incoming_capacity = gate_incoming_capacity(item_id, gate_y, gate_x)
+        incoming_capacity = gate_incoming_capacity(item_id, gate_y, gate_x, next_seen)
         if incoming_capacity <= 1e-12:
             continue
 
@@ -2345,6 +2821,10 @@ def junction_output_edge_info(
         if target_edge is None:
             return None
         target_capacity, rotation, target_strength = target_edge
+        if target_block.is_factory:
+            target_capacity = min(float(target_capacity), factory_effective_input_capacity(target_block, item_id))
+            if target_capacity <= 1e-12:
+                return None
 
     output_capacity = min(float(source_capacity), float(incoming_capacity), float(target_capacity))
     if output_capacity <= 1e-12:
@@ -2361,6 +2841,7 @@ def source_output_edge_info(
     target_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> tuple[float, int, int] | None:
+    """Unified dispatcher for block-specific source-to-target capacity rules."""
     if seen is None:
         seen = set()
 
@@ -2415,7 +2896,14 @@ def source_output_edge_info(
         return None
 
     if source_block.block_ID == BLOCK_ID_item_source:
-        source_capacity = block_item_output_capacity(source_block, item_id)
+        source_capacity = item_source_output_capacity_to_target(
+            item_id,
+            source_y,
+            source_x,
+            target_y,
+            target_x,
+            seen,
+        )
         if source_capacity <= 1e-12:
             return None
         return source_capacity, rotation, 2
@@ -2440,7 +2928,7 @@ def source_output_edge_info(
             return None
         if is_limited_transport_block_id(target_block.block_ID):
             target_capacity = block_item_input_capacity(target_block, item_id)
-            if mixed_gate_output_clogs_transport(source_y, source_x, target_y, target_x, target_capacity):
+            if mixed_gate_output_clogs_transport(source_y, source_x, target_y, target_x, target_capacity, seen):
                 return None
 
         if not gate_routes_to_target(item_id, source_y, source_x, target_y, target_x, seen):
@@ -2451,6 +2939,12 @@ def source_output_edge_info(
 
         if is_gate_block_id(target_block.block_ID):
             target_edge = gate_target_edge_info(item_id, source_y, source_x, target_y, target_x, seen)
+        elif is_sorter_block_id(target_block.block_ID):
+            target_seen = set() if seen is None else set(seen)
+            target_seen.discard((target_y, target_x))
+            if not sorter_has_valid_output(item_id, target_y, target_x, source_y, source_x, target_seen):
+                return None
+            target_edge = (SORTER_TRANSFER_CAPACITY, rotation, 2)
         else:
             target_edge = get_best_destination_entry(items_in[item_id][target_y][target_x], source_y, source_x)
         if target_edge is None:
@@ -2489,6 +2983,73 @@ def transport_item_has_usable_output(item_id: int, transport_y: int, transport_x
     return get_best_destination_entry(items_in[item_id][output_y][output_x], transport_y, transport_x) is not None
 
 
+def item_source_output_capacities(
+    item_id: int,
+    source_y: int,
+    source_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> dict[tuple[int, int], float]:
+    source_block = block_covering_cell(source_y, source_x)
+    if source_block is None or source_block.block_ID != BLOCK_ID_item_source:
+        return {}
+
+    source_capacity = block_item_output_capacity(source_block, item_id)
+    if source_capacity <= 1e-12:
+        return {}
+
+    candidate_targets: set[tuple[int, int]] = {
+        (target_y, target_x)
+        for target_y, target_x in items_in[item_id].iter_active_positions()
+        if has_destination(items_in[item_id][target_y][target_x], source_y, source_x)
+    }
+    for target_y, target_x in (
+        (source_y, source_x - 1),
+        (source_y - 1, source_x),
+        (source_y, source_x + 1),
+        (source_y + 1, source_x),
+    ):
+        if 0 <= target_y < GRID_H and 0 <= target_x < GRID_W:
+            target_block = block_covering_cell(target_y, target_x)
+            if target_block is not None and is_sorter_block_id(target_block.block_ID):
+                candidate_targets.add((target_y, target_x))
+
+    capacities_by_target: dict[tuple[int, int], float] = {}
+    for target_y, target_x in sorted(candidate_targets):
+        target_block = block_covering_cell(target_y, target_x)
+        if target_block is None:
+            continue
+        target_capacity = 0.0
+        if is_sorter_block_id(target_block.block_ID):
+            if sorter_has_valid_output(item_id, target_y, target_x, source_y, source_x):
+                target_capacity = SORTER_TRANSFER_CAPACITY
+        else:
+            target_edge = get_best_destination_entry(items_in[item_id][target_y][target_x], source_y, source_x)
+            if target_edge is not None:
+                target_capacity = float(target_edge[0])
+
+        if target_capacity > 1e-12:
+            capacities_by_target[(target_y, target_x)] = target_capacity
+
+    if not capacities_by_target:
+        return {}
+
+    return distribute_bridge_output_capacity(
+        min(source_capacity, sum(capacities_by_target.values())),
+        capacities_by_target,
+    )
+
+
+def item_source_output_capacity_to_target(
+    item_id: int,
+    source_y: int,
+    source_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    return item_source_output_capacities(item_id, source_y, source_x, seen).get((target_y, target_x), 0.0)
+
+
 def mixed_transport_input_clogs_transport(
     item_id: int,
     target_y: int,
@@ -2497,6 +3058,7 @@ def mixed_transport_input_clogs_transport(
     source_y: int,
     source_x: int,
 ) -> bool:
+    """Detect conveyor clogging caused by competing or stranded inputs."""
     if target_capacity <= 1e-12:
         return False
     if reachability_build_depth > 0:
@@ -2650,7 +3212,12 @@ def overflow_gate_incoming_capacity(item_id: int, gate_y: int, gate_x: int) -> f
     return gate_incoming_capacity(item_id, gate_y, gate_x)
 
 
+# ---------------------------------------------------------------------------
+# Capacity graph construction and graph solving.
+# ---------------------------------------------------------------------------
+
 def build_capacity_graph_for_item(item_id: int):
+    """Build the directed capacity graph for one item type."""
     capacity = defaultdict(lambda: defaultdict(float))
     metadata: dict[tuple[int, int], tuple[int, int]] = {}
     edge_aliases: dict[tuple[int, int], tuple[int, int]] = {}
@@ -2669,6 +3236,8 @@ def build_capacity_graph_for_item(item_id: int):
         if edge_flow <= 1e-12:
             return
 
+        # If two logical edges share endpoints but need different metadata, insert
+        # a virtual split node so both edges survive flow reconstruction cleanly.
         if display_edge is None:
             display_edge = (source, destination)
 
@@ -2701,6 +3270,8 @@ def build_capacity_graph_for_item(item_id: int):
         *items_in[item_id].iter_active_positions(),
     }
 
+    # Start with the raw local connections from the sparse IO maps, then add the
+    # higher-level router expansions for bridges, gates, sorters, and junctions.
     for y, x in sorted(active_positions):
         source = node_id(y, x)
 
@@ -2774,6 +3345,10 @@ def build_capacity_graph_for_item(item_id: int):
                     continue
                 if source_block is not None and is_gate_block_id(source_block.block_ID):
                     continue
+                if source_block is not None and source_block.block_ID == BLOCK_ID_item_source:
+                    edge_flow = item_source_output_capacity_to_target(item_id, ny, nx, y, x)
+                    if edge_flow <= 1e-12:
+                        continue
                 if is_gate_block_id(destination_block.block_ID) and not gate_accepts_input_from(item_id, y, x, ny, nx):
                     continue
                 if is_cloggable_transport_block_id(destination_block.block_ID):
@@ -2845,7 +3420,6 @@ def build_capacity_graph_for_item(item_id: int):
                 break
 
             capacities_by_target: dict[tuple[int, int], tuple[float, int, int]] = {}
-            group_capacity = 0.0
             for target_y, target_x in group:
                 target_available_capacity = gate_target_available_capacity(
                     item_id,
@@ -2873,7 +3447,16 @@ def build_capacity_graph_for_item(item_id: int):
                     rotation,
                     max(strength - 1 - output_strength_penalty, 0),
                 )
-                group_capacity += target_available_capacity
+
+            group_capacity = gate_group_effective_capacity(
+                item_id,
+                gate_y,
+                gate_x,
+                {
+                    target: target_capacity
+                    for target, (target_capacity, _rotation, _strength) in capacities_by_target.items()
+                },
+            )
 
             deliverable_capacity = min(group_capacity, remaining_capacity)
             if deliverable_capacity <= 1e-12:
@@ -3081,6 +3664,7 @@ def build_capacity_graph_for_item(item_id: int):
 
 
 def capacity_components(capacity) -> List[set[int]]:
+    """Split the sparse capacity graph into weakly connected components."""
     adjacency: dict[int, set[int]] = defaultdict(set)
 
     for u, edges in capacity.items():
@@ -3114,6 +3698,7 @@ def capacity_components(capacity) -> List[set[int]]:
 
 
 def edmonds_karp_maxflow(capacity, source: int, sink: int):
+    """Classic Edmonds-Karp maxflow over the sparse adjacency representation."""
     residual = defaultdict(lambda: defaultdict(float))
     for u, edges in capacity.items():
         for v, edge_flow in edges.items():
@@ -3167,6 +3752,7 @@ def find_all_blocks(block_id: int) -> List[tuple[int, int]]:
 
 
 def write_actual_flow(item_id: int, capacity, residual, metadata, edge_aliases, actual_flow: List[List[List[Out_going_edge]]]):
+    """Project solved graph flow back onto visible grid-to-grid edges."""
     for u, edges in capacity.items():
         for v, edge_capacity in edges.items():
             if (u, v) not in metadata:
@@ -3194,6 +3780,7 @@ def merge_flow_maps(target_flow: List[List[List[Out_going_edge]]], added_flow: L
 
 
 def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_going_edge]]]) -> None:
+    """Adjust displayed overflow strengths to match the upstream support used."""
     for item_id, item_grid in enumerate(actual_flow):
         incoming_by_gate: dict[tuple[int, int], list[tuple[int, int, float]]] = defaultdict(list)
         for source_y, source_x, edge in iter_non_empty_edges(item_grid):
@@ -3257,6 +3844,7 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
                 gate_edge.add_flow_destination(target_y, target_x, flow, rotation, strength)
 
 def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dict[int, float], sink_nodes: set[int], item_id: int, actual_flow: List[List[List[Out_going_edge]]]) -> dict[int, float]:
+    """Solve maxflow independently inside each connected component."""
     delivered_to_sinks: dict[int, float] = defaultdict(float)
 
     for component in capacity_components(capacity):
@@ -3297,6 +3885,7 @@ def run_component_grouped_sink_maxflow(
     item_id: int,
     actual_flow: List[List[List[Out_going_edge]]],
 ) -> tuple[list[float], object]:
+    """Maxflow variant that reports delivery into bounded sink groups."""
     delivered_by_group = [0.0 for _ in sink_groups]
     remaining_capacity = defaultdict(lambda: defaultdict(float))
 
@@ -3349,6 +3938,10 @@ def run_component_grouped_sink_maxflow(
 
     return delivered_by_group, remaining_capacity
 
+
+# ---------------------------------------------------------------------------
+# Graph press handling and full simulation entry point.
+# ---------------------------------------------------------------------------
 
 def graphite_void_reachability(capacity, void_nodes: list[int]) -> set[int]:
     reverse_capacity: dict[int, set[int]] = defaultdict(set)
@@ -3422,6 +4015,28 @@ def press_exit_edges_to_reachable_void(
     return exit_edges
 
 
+def press_source_nodes_for_exit_edges(press_block: Block, exit_edges: list[tuple[int, int]]) -> list[int]:
+    if press_block.size != 2 or len(exit_edges) <= 1:
+        return [press_node for press_node, _sink_node in exit_edges]
+
+    exit_directions = {
+        (
+            pos_from_node_id(sink_node)[0] - pos_from_node_id(press_node)[0],
+            pos_from_node_id(sink_node)[1] - pos_from_node_id(press_node)[1],
+        )
+        for press_node, sink_node in exit_edges
+    }
+    if len(exit_directions) != 1:
+        return [press_node for press_node, _sink_node in exit_edges]
+
+    cycle_nodes = size2_block_cycle_nodes(press_block)
+    cycle_index = {node: index for index, node in enumerate(cycle_nodes)}
+    return [
+        cycle_nodes[(cycle_index[press_node] - 1) % len(cycle_nodes)]
+        for press_node, _sink_node in exit_edges
+    ]
+
+
 def estimate_press_graphite_delivery(
     press_block: Block,
     graphite_capacity,
@@ -3430,6 +4045,7 @@ def estimate_press_graphite_delivery(
     graphite_reachable_to_void: set[int],
     void_nodes: list[int],
 ) -> float:
+    """Estimate how much graphite a press could actually deliver to voids."""
     exit_edges = press_exit_edges_to_reachable_void(press_block, graphite_capacity, graphite_reachable_to_void)
     if not exit_edges:
         return 0.0
@@ -3452,12 +4068,9 @@ def estimate_press_graphite_delivery(
         capped_capacity[press_node][sink_node] = exit_capacity
 
     press_sources: dict[int, float] = {}
-    cycle_nodes = size2_block_cycle_nodes(press_block)
-    cycle_index = {node: index for index, node in enumerate(cycle_nodes)}
     share = graphite_output / len(exit_edges)
-    for exit_node, _sink_node in exit_edges:
-        predecessor = cycle_nodes[(cycle_index[exit_node] - 1) % len(cycle_nodes)]
-        press_sources[predecessor] = press_sources.get(predecessor, 0.0) + share
+    for source_node in press_source_nodes_for_exit_edges(press_block, exit_edges):
+        press_sources[source_node] = press_sources.get(source_node, 0.0) + share
 
     probe_flow = create_empty_flow_map()
     delivered = run_component_maxflow(
@@ -3473,6 +4086,14 @@ def estimate_press_graphite_delivery(
 
 
 def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
+    """Run the full simulation and return realized item flow for every item.
+
+    High-level idea:
+    1. Route coal into presses up to the amount of graphite each press can export.
+    2. Send any leftover coal directly to voids.
+    3. Route graphite out of powered presses using the graphite graph.
+    4. Route any other item-source outputs that only feed voids.
+    """
     actual_flow: List[List[List[Out_going_edge]]] = create_empty_flow_map()
 
     source_positions = positions_for_block(BLOCK_ID_item_source)
@@ -3494,6 +4115,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                 break
 
     if not press_blocks:
+        # Fast path: without presses, coal behaves like any other source item.
         if void_nodes and coal_source_supplies:
             coal_capacity, coal_metadata, coal_edge_aliases = build_capacity_graph_for_item(ITEM_ID_coal)
             run_component_maxflow(
@@ -3548,6 +4170,8 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     coal_capacity, coal_metadata, coal_edge_aliases = build_capacity_graph_for_item(ITEM_ID_coal)
     coal_required_by_press: list[float] = []
     for press_block in press_blocks:
+        # Press demand is derived from deliverable graphite, not from nominal coal
+        # input, so dead-end graphite branches do not pull extra coal.
         graphite_deliverable = estimate_press_graphite_delivery(
             press_block,
             graphite_capacity,
@@ -3586,6 +4210,8 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
     )
 
     if void_nodes:
+        # After press demand is satisfied, any unused coal can still be sent to
+        # item voids through whatever residual graph capacity remains.
         remaining_coal_supplies: dict[int, float] = {}
         for source_node, coal_supply in coal_source_supplies.items():
             delivered_from_source = 0.0
@@ -3609,11 +4235,12 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
             )
             merge_flow_maps(actual_flow, remaining_coal_flow)
 
-    press_exit_nodes: dict[tuple[int, int], List[int]] = {}
+    press_exit_edges_by_position: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    press_exit_source_nodes: dict[tuple[int, int], List[int]] = {}
     for press_block in press_blocks:
         exit_edges = press_exit_edges_to_reachable_void(press_block, graphite_capacity, graphite_reachable_to_void)
-
-        press_exit_nodes[press_block.position] = [press_node for press_node, _ in exit_edges]
+        press_exit_edges_by_position[press_block.position] = exit_edges
+        press_exit_source_nodes[press_block.position] = press_source_nodes_for_exit_edges(press_block, exit_edges)
 
         if not exit_edges:
             continue
@@ -3648,15 +4275,20 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
 
         if coal_to_press > 1e-12 and coal_required > 1e-12 and graphite_output > 1e-12:
             produced_graphite = min(graphite_output, (coal_to_press / coal_required) * graphite_output)
-            sink_exit_nodes = press_exit_nodes.get(press_block.position, [])
+            exit_edges = press_exit_edges_by_position.get(press_block.position, [])
+            sink_exit_nodes = press_exit_source_nodes.get(press_block.position, [])
+
+            if exit_edges:
+                # Once actual coal delivery is known, replace nominal press output
+                # capacities with the real per-exit graphite production.
+                exit_capacity = produced_graphite / len(exit_edges)
+                for press_node, sink_node in exit_edges:
+                    graphite_capacity[press_node][sink_node] = exit_capacity
 
             if press_block.size == 2 and len(sink_exit_nodes) > 1:
-                cycle_nodes = size2_block_cycle_nodes(press_block)
-                cycle_index = {node: index for index, node in enumerate(cycle_nodes)}
                 share = produced_graphite / len(sink_exit_nodes)
-                for exit_node in sink_exit_nodes:
-                    predecessor = cycle_nodes[(cycle_index[exit_node] - 1) % len(cycle_nodes)]
-                    graphite_sources[predecessor] = graphite_sources.get(predecessor, 0.0) + share
+                for source_node in sink_exit_nodes:
+                    graphite_sources[source_node] = graphite_sources.get(source_node, 0.0) + share
             else:
                 graphite_sources[press_nodes[0]] = graphite_sources.get(press_nodes[0], 0.0) + produced_graphite
     run_component_maxflow(
