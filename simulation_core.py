@@ -481,8 +481,8 @@ def place_block(y: int, x: int, block_ID: int, rotation: int, config: int, foot_
         b.size = 2
         b.is_factory = True
         b.can_be_unloaded = True
-        b.inputs = [(ITEM_ID_coal, 2.0/3.0)]
-        b.outputs = [(ITEM_ID_graphite, 1.0/3.0)]
+        b.inputs = [(ITEM_ID_coal, 4.0/3.0)]
+        b.outputs = [(ITEM_ID_graphite, 2.0/3.0)]
 
     if block_ID == BLOCK_ID_item_source:
         b.size = 1
