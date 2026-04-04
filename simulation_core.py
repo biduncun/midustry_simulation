@@ -35,8 +35,8 @@ ROTATION_RIGHT = 3
 
 ROTATION_CHANGE = [[-1,0],[1,0],[0,-1],[0,1]]
 
-GRID_W = 8
-GRID_H = 8
+GRID_W = 12
+GRID_H = 12
 
 factory_input_reachability_cache: dict[int, set[int]] = {}
 reachability_build_depth = 0
@@ -665,136 +665,100 @@ def create_connection_map_per_block(b: Block, connection_map_in_item: List[List[
                 connection_map_out_item[item_id][y+1][x].add_destination(y, x, amount, ROTATION_UP, 2)
         
     if b.block_ID == BLOCK_ID_bridge_conveyor:
-        if b.config > 0:
-            y = b.position[0]
-            x = b.position[1]
-            step_y, step_x = ROTATION_CHANGE[b.rotation]
-            distance = min(b.config, 4)
-            to_y = y + step_y * distance
-            to_x = x + step_x * distance
-            has_bridge_target = (
-                0 <= to_x < GRID_W
-                and 0 <= to_y < GRID_H
-                and foot_print_map[to_y][to_x].block_ID == BLOCK_ID_bridge_conveyor
-            )
+        y = b.position[0]
+        x = b.position[1]
+        link_target = bridge_link_target(b)
+        has_bridge_target = link_target is not None
 
-            bridge_input_sources: list[tuple[int, int, int]] = []
-            for source_y, source_x, source_rotation in (
-                (y, x - 1, ROTATION_RIGHT),
-                (y - 1, x, ROTATION_UP),
-                (y, x + 1, ROTATION_LEFT),
-                (y + 1, x, ROTATION_DOWN),
-            ):
-                if not (0 <= source_x < GRID_W and 0 <= source_y < GRID_H):
-                    continue
+        bridge_input_sources: list[tuple[int, int, int]] = []
+        for source_y, source_x, source_rotation, delta_y, delta_x in (
+            (y, x - 1, ROTATION_RIGHT, 0, -1),
+            (y - 1, x, ROTATION_UP, -1, 0),
+            (y, x + 1, ROTATION_LEFT, 0, 1),
+            (y + 1, x, ROTATION_DOWN, 1, 0),
+        ):
+            if not bridge_accepts_local_input(b, delta_y, delta_x):
+                continue
+            if not (0 <= source_x < GRID_W and 0 <= source_y < GRID_H):
+                continue
 
-                source_block = block_covering_cell(source_y, source_x)
-                if source_block is not None and source_block.block_ID != BLOCK_ID_bridge_conveyor:
-                    bridge_input_sources.append((source_y, source_x, source_rotation))
-                    continue
-                if source_block is not None:
-                    continue
+            source_block = block_covering_cell(source_y, source_x)
+            if source_block is not None and source_block.block_ID != BLOCK_ID_bridge_conveyor:
+                bridge_input_sources.append((source_y, source_x, source_rotation))
+                continue
+            if source_block is not None:
+                continue
 
-                far_y = source_y + (source_y - y)
-                far_x = source_x + (source_x - x)
-                if not (0 <= far_x < GRID_W and 0 <= far_y < GRID_H):
-                    continue
+            far_y = source_y + (source_y - y)
+            far_x = source_x + (source_x - x)
+            if not (0 <= far_x < GRID_W and 0 <= far_y < GRID_H):
+                continue
 
-                far_block = block_covering_cell(far_y, far_x)
-                if far_block is not None and far_block.block_ID != BLOCK_ID_bridge_conveyor:
-                    bridge_input_sources.append((far_y, far_x, source_rotation))
+            far_block = block_covering_cell(far_y, far_x)
+            if far_block is not None and far_block.block_ID != BLOCK_ID_bridge_conveyor:
+                bridge_input_sources.append((far_y, far_x, source_rotation))
 
-            if has_bridge_target:
+        if has_bridge_target:
+            for item_id, amount in b.inputs:
+                for source_y, source_x, source_rotation in bridge_input_sources:
+                    connection_map_in_item[item_id][y][x].add_destination(source_y, source_x, amount, source_rotation, 2)
+
+        if has_bridge_target:
+            target_y, target_x = link_target
+            for item_id, amount in b.inputs:
+                connection_map_out_item[item_id][y][x].add_destination(target_y, target_x, amount, b.rotation, 2)
+        else:
+            terminal_outputs = bridge_terminal_outputs(b)
+            upstream_bridge_count = incoming_bridge_count(y, x)
+            if terminal_outputs and (b.config > 0 or upstream_bridge_count > 0):
                 for item_id, amount in b.inputs:
-                    for source_y, source_x, source_rotation in bridge_input_sources:
-                        connection_map_in_item[item_id][y][x].add_destination(source_y, source_x, amount, source_rotation, 2)
+                    terminal_output_amount = min(55.0, amount * (max(1, upstream_bridge_count) if b.config > 0 else upstream_bridge_count))
+                    target_capacities: list[tuple[int, int, int, float]] = []
+                    for target_y, target_x, target_rotation in terminal_outputs:
+                        target_block = block_covering_cell(target_y, target_x)
+                        target_capacity = 0.0
+                        if target_block is not None:
+                            for input_item_id, input_amount in target_block.inputs:
+                                if input_item_id == item_id:
+                                    target_capacity = float(input_amount)
+                                    break
+                        if target_capacity > 1e-12:
+                            target_capacities.append((target_y, target_x, target_rotation, target_capacity))
 
-            if has_bridge_target:
-                for item_id, amount in b.inputs:
-                    connection_map_out_item[item_id][y][x].add_destination(to_y, to_x, amount, b.rotation, 2)
-            else:
-                rotation_by_delta = {
-                    (-1, 0): ROTATION_DOWN,
-                    (1, 0): ROTATION_UP,
-                    (0, -1): ROTATION_LEFT,
-                    (0, 1): ROTATION_RIGHT,
-                }
-                terminal_outputs: list[tuple[int, int, int]] = []
-                for delta_y, delta_x in ((step_y, step_x), (-step_x, step_y), (step_x, -step_y)):
-                    target_y = y + delta_y
-                    target_x = x + delta_x
-                    if not (0 <= target_x < GRID_W and 0 <= target_y < GRID_H):
+                    if not target_capacities:
                         continue
 
-                    target_rotation = rotation_by_delta[(delta_y, delta_x)]
-                    if block_covering_cell(target_y, target_x) is None:
-                        continue
-                    terminal_outputs.append((target_y, target_x, target_rotation))
-
-                if terminal_outputs:
-                    incoming_bridge_count = 0
-                    for (other_y, other_x), other_block in iter_placed_blocks(foot_print_map):
-                        if (other_y, other_x) == (y, x):
-                            continue
-                        if other_block.block_ID != BLOCK_ID_bridge_conveyor or other_block.config <= 0:
-                            continue
-
-                        other_step_y, other_step_x = ROTATION_CHANGE[other_block.rotation]
-                        other_distance = min(other_block.config, 4)
-                        if (
-                            other_y + other_step_y * other_distance == y
-                            and other_x + other_step_x * other_distance == x
-                        ):
-                            incoming_bridge_count += 1
-
-                    for item_id, amount in b.inputs:
-                        terminal_output_amount = min(55.0, amount * max(1, incoming_bridge_count))
-                        target_capacities: list[tuple[int, int, int, float]] = []
-                        for target_y, target_x, target_rotation in terminal_outputs:
-                            target_block = block_covering_cell(target_y, target_x)
-                            target_capacity = 0.0
-                            if target_block is not None:
-                                for input_item_id, input_amount in target_block.inputs:
-                                    if input_item_id == item_id:
-                                        target_capacity = float(input_amount)
-                                        break
-                            if target_capacity > 1e-12:
-                                target_capacities.append((target_y, target_x, target_rotation, target_capacity))
-
-                        if not target_capacities:
-                            continue
-
-                        remaining_flow = terminal_output_amount
-                        remaining_indexes = list(range(len(target_capacities)))
-                        allocations = [0.0 for _ in target_capacities]
-                        while remaining_flow > 1e-12 and remaining_indexes:
-                            share = remaining_flow / len(remaining_indexes)
-                            next_remaining_indexes: list[int] = []
-                            distributed_flow = 0.0
-                            for index in remaining_indexes:
-                                _target_y, _target_x, _target_rotation, target_capacity = target_capacities[index]
-                                allocation = min(share, target_capacity - allocations[index])
-                                if allocation <= 1e-12:
-                                    continue
-                                allocations[index] += allocation
-                                distributed_flow += allocation
-                                if target_capacity - allocations[index] > 1e-12:
-                                    next_remaining_indexes.append(index)
-                            if distributed_flow <= 1e-12:
-                                break
-                            remaining_flow -= distributed_flow
-                            remaining_indexes = next_remaining_indexes
-
-                        for allocation, (target_y, target_x, target_rotation, _target_capacity) in zip(allocations, target_capacities):
+                    remaining_flow = terminal_output_amount
+                    remaining_indexes = list(range(len(target_capacities)))
+                    allocations = [0.0 for _ in target_capacities]
+                    while remaining_flow > 1e-12 and remaining_indexes:
+                        share = remaining_flow / len(remaining_indexes)
+                        next_remaining_indexes: list[int] = []
+                        distributed_flow = 0.0
+                        for index in remaining_indexes:
+                            _target_y, _target_x, _target_rotation, target_capacity = target_capacities[index]
+                            allocation = min(share, target_capacity - allocations[index])
                             if allocation <= 1e-12:
                                 continue
-                            connection_map_out_item[item_id][y][x].add_destination(
-                                target_y,
-                                target_x,
-                                allocation,
-                                target_rotation,
-                                2,
-                            )
+                            allocations[index] += allocation
+                            distributed_flow += allocation
+                            if target_capacity - allocations[index] > 1e-12:
+                                next_remaining_indexes.append(index)
+                        if distributed_flow <= 1e-12:
+                            break
+                        remaining_flow -= distributed_flow
+                        remaining_indexes = next_remaining_indexes
+
+                    for allocation, (target_y, target_x, target_rotation, _target_capacity) in zip(allocations, target_capacities):
+                        if allocation <= 1e-12:
+                            continue
+                        connection_map_out_item[item_id][y][x].add_destination(
+                            target_y,
+                            target_x,
+                            allocation,
+                            target_rotation,
+                            2,
+                        )
 
 
 
@@ -1092,9 +1056,9 @@ def conveyor_effective_output_capacity(
     return min(total_incoming, conveyor_capacity)
 
 
-def bridge_output_targets(bridge_block: Block) -> list[tuple[int, int]]:
+def bridge_link_target(bridge_block: Block) -> tuple[int, int] | None:
     if bridge_block.block_ID != BLOCK_ID_bridge_conveyor or bridge_block.config <= 0:
-        return []
+        return None
 
     y, x = bridge_block.position
     step_y, step_x = ROTATION_CHANGE[bridge_block.rotation]
@@ -1107,19 +1071,332 @@ def bridge_output_targets(bridge_block: Block) -> list[tuple[int, int]]:
         and 0 <= target_x < GRID_W
         and foot_print_map[target_y][target_x].block_ID == BLOCK_ID_bridge_conveyor
     ):
-        return [(target_y, target_x)]
+        return (target_y, target_x)
 
-    terminal_targets: list[tuple[int, int]] = []
+    return None
+
+
+def incoming_bridge_count(bridge_y: int, bridge_x: int) -> int:
+    count = 0
+    for (_other_y, _other_x), other_block in iter_placed_blocks(foot_print_map):
+        if other_block.block_ID != BLOCK_ID_bridge_conveyor:
+            continue
+        if bridge_link_target(other_block) == (bridge_y, bridge_x):
+            count += 1
+    return count
+
+
+def bridge_terminal_outputs(bridge_block: Block) -> list[tuple[int, int, int]]:
+    y, x = bridge_block.position
+    step_y, step_x = ROTATION_CHANGE[bridge_block.rotation]
+    rotation_by_delta = {
+        (-1, 0): ROTATION_DOWN,
+        (1, 0): ROTATION_UP,
+        (0, -1): ROTATION_LEFT,
+        (0, 1): ROTATION_RIGHT,
+    }
+
+    terminal_outputs: list[tuple[int, int, int]] = []
     for delta_y, delta_x in ((step_y, step_x), (-step_x, step_y), (step_x, -step_y)):
-        terminal_y = y + delta_y
-        terminal_x = x + delta_x
-        if not (0 <= terminal_y < GRID_H and 0 <= terminal_x < GRID_W):
+        target_y = y + delta_y
+        target_x = x + delta_x
+        if not (0 <= target_x < GRID_W and 0 <= target_y < GRID_H):
             continue
-        if block_covering_cell(terminal_y, terminal_x) is None:
-            continue
-        terminal_targets.append((terminal_y, terminal_x))
 
-    return terminal_targets
+        if block_covering_cell(target_y, target_x) is None:
+            continue
+
+        terminal_outputs.append((target_y, target_x, rotation_by_delta[(delta_y, delta_x)]))
+
+    return terminal_outputs
+
+
+def bridge_accepts_local_input(bridge_block: Block, delta_y: int, delta_x: int) -> bool:
+    if bridge_block.block_ID != BLOCK_ID_bridge_conveyor:
+        return False
+
+    if bridge_block.config <= 0:
+        return True
+
+    step_y, step_x = ROTATION_CHANGE[bridge_block.rotation]
+    return (delta_y, delta_x) != (step_y, step_x)
+
+
+def distribute_bridge_output_capacity(
+    deliverable_capacity: float,
+    capacities_by_target: dict[tuple[int, int], float],
+) -> dict[tuple[int, int], float]:
+    remaining_capacity = deliverable_capacity
+    remaining_targets = {
+        target: capacity
+        for target, capacity in capacities_by_target.items()
+        if capacity > 1e-12
+    }
+    allocated_by_target: dict[tuple[int, int], float] = {}
+
+    while remaining_targets and remaining_capacity > 1e-12:
+        equal_share = remaining_capacity / len(remaining_targets)
+        distributed = 0.0
+        next_remaining_targets: dict[tuple[int, int], float] = {}
+
+        for target in sorted(remaining_targets):
+            target_remaining_capacity = remaining_targets[target]
+            allocated = min(target_remaining_capacity, equal_share)
+            if allocated > 1e-12:
+                allocated_by_target[target] = allocated_by_target.get(target, 0.0) + allocated
+                distributed += allocated
+
+            leftover_capacity = target_remaining_capacity - allocated
+            if leftover_capacity > 1e-12:
+                next_remaining_targets[target] = leftover_capacity
+
+        if distributed <= 1e-12:
+            break
+
+        remaining_capacity -= distributed
+        remaining_targets = next_remaining_targets
+
+    return allocated_by_target
+
+
+def bridge_output_targets(bridge_block: Block) -> list[tuple[int, int]]:
+    if bridge_block.block_ID != BLOCK_ID_bridge_conveyor:
+        return []
+
+    link_target = bridge_link_target(bridge_block)
+    if link_target is not None:
+        return [link_target]
+
+    if bridge_block.config <= 0 and incoming_bridge_count(*bridge_block.position) <= 0:
+        return []
+
+    return [(target_y, target_x) for target_y, target_x, _rotation in bridge_terminal_outputs(bridge_block)]
+
+
+def bridge_input_sources(item_id: int, bridge_y: int, bridge_x: int) -> list[tuple[int, int]]:
+    sources: list[tuple[int, int]] = []
+    seen_sources: set[tuple[int, int]] = set()
+
+    for source_y, source_x in items_in[item_id][bridge_y][bridge_x].destinations:
+        if (source_y, source_x) in seen_sources:
+            continue
+        seen_sources.add((source_y, source_x))
+        sources.append((source_y, source_x))
+
+    for source_y, source_x in positions_for_block(BLOCK_ID_bridge_conveyor):
+        source_block = foot_print_map[source_y][source_x]
+        if (bridge_y, bridge_x) not in bridge_output_targets(source_block):
+            continue
+        if (source_y, source_x) in seen_sources:
+            continue
+        seen_sources.add((source_y, source_x))
+        sources.append((source_y, source_x))
+
+    return sources
+
+
+def mixed_bridge_input_clogs_bridge(
+    item_id: int,
+    bridge_y: int,
+    bridge_x: int,
+    target_capacity: float,
+    source_y: int,
+    source_x: int,
+) -> bool:
+    current_source_assigns = source_assigns_flow(block_covering_cell(source_y, source_x))
+    rigid_item_count = 0
+    rigid_total_incoming = 0.0
+    flexible_other_item_reaches_target = False
+    seen = {(bridge_y, bridge_x)}
+
+    for other_item_id in range(1, len(items_in)):
+        item_incoming = 0.0
+        for incoming_source_y, incoming_source_x in bridge_input_sources(other_item_id, bridge_y, bridge_x):
+            source_block = block_covering_cell(incoming_source_y, incoming_source_x)
+            if source_block is None:
+                continue
+
+            if source_assigns_flow(source_block):
+                if other_item_id == item_id:
+                    continue
+                source_edge = source_output_edge_info(
+                    other_item_id,
+                    incoming_source_y,
+                    incoming_source_x,
+                    bridge_y,
+                    bridge_x,
+                    seen,
+                )
+                if source_edge is not None and source_edge[0] > 1e-12:
+                    flexible_other_item_reaches_target = True
+                continue
+
+            source_edge = source_output_edge_info(
+                other_item_id,
+                incoming_source_y,
+                incoming_source_x,
+                bridge_y,
+                bridge_x,
+                seen,
+            )
+            if source_edge is None:
+                continue
+
+            source_capacity, _rotation, _strength = source_edge
+            if source_capacity <= 1e-12:
+                continue
+
+            item_incoming += float(source_capacity)
+
+        if item_incoming <= 1e-12:
+            continue
+
+        rigid_item_count += 1
+        rigid_total_incoming += item_incoming
+
+    if current_source_assigns:
+        return rigid_total_incoming >= target_capacity - 1e-12
+
+    return (
+        rigid_item_count > 1 and rigid_total_incoming > target_capacity + 1e-12
+    ) or (
+        flexible_other_item_reaches_target and rigid_total_incoming >= target_capacity - 1e-12
+    )
+
+
+def bridge_clogs_on_mixed_input(
+    bridge_y: int,
+    bridge_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> bool:
+    if reachability_build_depth > 0:
+        return False
+    if seen is None:
+        seen = set()
+
+    bridge = (bridge_y, bridge_x)
+    if bridge in seen:
+        return False
+
+    bridge_block = block_covering_cell(bridge_y, bridge_x)
+    if bridge_block is None or bridge_block.block_ID != BLOCK_ID_bridge_conveyor:
+        return False
+
+    target_capacity = max((float(amount) for _item_id, amount in bridge_block.inputs), default=0.0)
+    if target_capacity <= 1e-12:
+        return False
+
+    next_seen = set(seen)
+    next_seen.add(bridge)
+
+    rigid_item_count = 0
+    rigid_total_incoming = 0.0
+    flexible_other_item_reaches_target = False
+
+    for item_id in range(1, len(items_in)):
+        item_incoming = 0.0
+        for source_y, source_x in bridge_input_sources(item_id, bridge_y, bridge_x):
+            source_block = block_covering_cell(source_y, source_x)
+            if source_block is None:
+                continue
+
+            if source_assigns_flow(source_block):
+                source_edge = source_output_edge_info(
+                    item_id,
+                    source_y,
+                    source_x,
+                    bridge_y,
+                    bridge_x,
+                    next_seen,
+                )
+                if source_edge is not None and source_edge[0] > 1e-12:
+                    flexible_other_item_reaches_target = True
+                continue
+
+            source_edge = source_output_edge_info(
+                item_id,
+                source_y,
+                source_x,
+                bridge_y,
+                bridge_x,
+                next_seen,
+            )
+            if source_edge is None:
+                continue
+
+            source_capacity, _rotation, _strength = source_edge
+            if source_capacity <= 1e-12:
+                continue
+
+            item_incoming += float(source_capacity)
+
+        if item_incoming <= 1e-12:
+            continue
+
+        rigid_item_count += 1
+        rigid_total_incoming += item_incoming
+
+    return (
+        rigid_item_count > 1 and rigid_total_incoming > target_capacity + 1e-12
+    ) or (
+        flexible_other_item_reaches_target and rigid_total_incoming >= target_capacity - 1e-12
+    )
+
+
+def bridge_incoming_capacity(
+    item_id: int,
+    bridge_y: int,
+    bridge_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> float:
+    if seen is None:
+        seen = set()
+
+    bridge = (bridge_y, bridge_x)
+    if bridge in seen:
+        return 0.0
+
+    next_seen = set(seen)
+    next_seen.add(bridge)
+
+    total_incoming = 0.0
+    direct_sources = set(items_in[item_id][bridge_y][bridge_x].destinations)
+    for source_y, source_x in direct_sources:
+        direct_edge = get_best_destination_entry(items_in[item_id][bridge_y][bridge_x], source_y, source_x)
+        if direct_edge is None or direct_edge[0] <= 1e-12:
+            continue
+
+        source_block = block_covering_cell(source_y, source_x)
+        incoming_capacity = 0.0
+        source_edge = source_output_edge_info(item_id, source_y, source_x, bridge_y, bridge_x, next_seen)
+        if source_edge is not None:
+            incoming_capacity = min(float(direct_edge[0]), float(source_edge[0]))
+        elif source_block is not None and source_block.block_ID == BLOCK_ID_item_source:
+            source_capacity = block_item_output_capacity(source_block, item_id)
+            if source_capacity > 1e-12:
+                incoming_capacity = min(float(direct_edge[0]), source_capacity)
+
+        if incoming_capacity <= 1e-12:
+            continue
+        total_incoming += incoming_capacity
+
+    for source_y, source_x in positions_for_block(BLOCK_ID_bridge_conveyor):
+        if (source_y, source_x) in direct_sources:
+            continue
+        source_block = foot_print_map[source_y][source_x]
+        if (bridge_y, bridge_x) not in bridge_output_targets(source_block):
+            continue
+
+        source_edge = source_output_edge_info(item_id, source_y, source_x, bridge_y, bridge_x, next_seen)
+        if source_edge is None:
+            continue
+        total_incoming += float(source_edge[0])
+
+    bridge_block = block_covering_cell(bridge_y, bridge_x)
+    if bridge_block is None:
+        return 0.0
+
+    return min(total_incoming, block_item_input_capacity(bridge_block, item_id))
 
 
 def reachable_nodes_from_item_sources(item_id: int) -> set[int]:
@@ -1968,6 +2245,10 @@ def is_limited_transport_block_id(block_id: int) -> bool:
     return block_id in STANDARD_CONVEYOR_BLOCK_IDS or block_id in (BLOCK_ID_junction, BLOCK_ID_bridge_conveyor)
 
 
+def is_cloggable_transport_block_id(block_id: int) -> bool:
+    return block_id in STANDARD_CONVEYOR_BLOCK_IDS
+
+
 def mixed_gate_output_clogs_transport(
     gate_y: int,
     gate_x: int,
@@ -2096,6 +2377,37 @@ def source_output_edge_info(
         edge_flow, edge_rotation, edge_strength = bridge_edge
         if edge_flow <= 1e-12:
             return None
+        link_target = bridge_link_target(source_block)
+        if link_target is not None:
+            incoming_capacity = bridge_incoming_capacity(item_id, source_y, source_x, seen)
+            if incoming_capacity <= 1e-12:
+                return None
+            return min(float(edge_flow), incoming_capacity), edge_rotation, edge_strength
+
+        if source_block.config <= 0 and incoming_bridge_count(source_y, source_x) > 0:
+            incoming_capacity = bridge_incoming_capacity(item_id, source_y, source_x, seen)
+            if incoming_capacity <= 1e-12:
+                return None
+
+            capacities_by_target: dict[tuple[int, int], float] = {}
+            for bridge_target_y, bridge_target_x in bridge_output_targets(source_block):
+                target_block = block_covering_cell(bridge_target_y, bridge_target_x)
+                if target_block is None:
+                    continue
+                target_capacity = block_item_input_capacity(target_block, item_id)
+                if target_capacity <= 1e-12:
+                    continue
+                capacities_by_target[(bridge_target_y, bridge_target_x)] = target_capacity
+
+            allocated_by_target = distribute_bridge_output_capacity(
+                min(incoming_capacity, sum(capacities_by_target.values())),
+                capacities_by_target,
+            )
+            allocated_capacity = allocated_by_target.get((target_y, target_x), 0.0)
+            if allocated_capacity <= 1e-12:
+                return None
+            return allocated_capacity, edge_rotation, edge_strength
+
         return float(edge_flow), edge_rotation, edge_strength
 
     rotation = rotation_for_step(target_y - source_y, target_x - source_x)
@@ -2157,6 +2469,26 @@ def source_output_edge_info(
     return None
 
 
+def transport_item_has_usable_output(item_id: int, transport_y: int, transport_x: int) -> bool:
+    transport_block = block_covering_cell(transport_y, transport_x)
+    if transport_block is None or not is_conveyor_block_id(transport_block.block_ID):
+        return False
+
+    output_yx = conveyor_output_cell(transport_block)
+    if output_yx is None:
+        return False
+
+    output_y, output_x = output_yx
+    output_block = block_covering_cell(output_y, output_x)
+    if output_block is None:
+        return False
+
+    if is_sorter_block_id(output_block.block_ID) or is_gate_block_id(output_block.block_ID) or output_block.block_ID in (BLOCK_ID_junction, BLOCK_ID_bridge_conveyor):
+        return True
+
+    return get_best_destination_entry(items_in[item_id][output_y][output_x], transport_y, transport_x) is not None
+
+
 def mixed_transport_input_clogs_transport(
     item_id: int,
     target_y: int,
@@ -2169,10 +2501,21 @@ def mixed_transport_input_clogs_transport(
         return False
     if reachability_build_depth > 0:
         return False
+    target_block = block_covering_cell(target_y, target_x)
+    if target_block is not None and target_block.block_ID == BLOCK_ID_bridge_conveyor:
+        return mixed_bridge_input_clogs_bridge(
+            item_id,
+            target_y,
+            target_x,
+            target_capacity,
+            source_y,
+            source_x,
+        )
 
     current_source_assigns = source_assigns_flow(block_covering_cell(source_y, source_x))
     rigid_item_count = 0
     rigid_total_incoming = 0.0
+    stranded_rigid_input = False
     flexible_other_item_reaches_target = False
     seen = {(target_y, target_x)}
     for other_item_id in range(1, len(items_in)):
@@ -2219,11 +2562,17 @@ def mixed_transport_input_clogs_transport(
 
         rigid_item_count += 1
         rigid_total_incoming += item_incoming
+        if not transport_item_has_usable_output(other_item_id, target_y, target_x):
+            stranded_rigid_input = True
 
     if current_source_assigns:
         return rigid_total_incoming >= target_capacity - 1e-12
 
     return (
+        rigid_item_count > 1
+        and rigid_total_incoming < target_capacity - 1e-12
+        and stranded_rigid_input
+    ) or (
         rigid_item_count > 1 and rigid_total_incoming > target_capacity + 1e-12
     ) or (
         flexible_other_item_reaches_target and rigid_total_incoming >= target_capacity - 1e-12
@@ -2388,7 +2737,7 @@ def build_capacity_graph_for_item(item_id: int):
                     and (source_block is None or source_block.block_ID != BLOCK_ID_bridge_conveyor)
                 ):
                     continue
-                if is_conveyor_block_id(destination_block.block_ID):
+                if is_cloggable_transport_block_id(destination_block.block_ID):
                     destination_capacity = block_item_input_capacity(destination_block, item_id)
                     if mixed_transport_input_clogs_transport(item_id, ny, nx, destination_capacity, y, x):
                         continue
@@ -2427,7 +2776,7 @@ def build_capacity_graph_for_item(item_id: int):
                     continue
                 if is_gate_block_id(destination_block.block_ID) and not gate_accepts_input_from(item_id, y, x, ny, nx):
                     continue
-                if is_conveyor_block_id(destination_block.block_ID):
+                if is_cloggable_transport_block_id(destination_block.block_ID):
                     destination_capacity = block_item_input_capacity(destination_block, item_id)
                     if mixed_transport_input_clogs_transport(item_id, y, x, destination_capacity, ny, nx):
                         continue
@@ -2437,6 +2786,8 @@ def build_capacity_graph_for_item(item_id: int):
     for bridge_y, bridge_x in positions_for_block(BLOCK_ID_bridge_conveyor):
         bridge_source = node_id(bridge_y, bridge_x)
         bridge_block = foot_print_map[bridge_y][bridge_x]
+        if bridge_clogs_on_mixed_input(bridge_y, bridge_x):
+            continue
         for target_y, target_x in bridge_output_targets(bridge_block):
             target_block = block_covering_cell(target_y, target_x)
             if target_block is None or is_sorter_block_id(target_block.block_ID):
@@ -2447,7 +2798,7 @@ def build_capacity_graph_for_item(item_id: int):
                     continue
             if is_gate_block_id(target_block.block_ID) and not gate_accepts_input_from(item_id, target_y, target_x, bridge_y, bridge_x):
                 continue
-            if is_conveyor_block_id(target_block.block_ID):
+            if is_cloggable_transport_block_id(target_block.block_ID):
                 target_capacity = block_item_input_capacity(target_block, item_id)
                 if mixed_transport_input_clogs_transport(item_id, target_y, target_x, target_capacity, bridge_y, bridge_x):
                     continue
@@ -2507,7 +2858,7 @@ def build_capacity_graph_for_item(item_id: int):
                 if target_available_capacity <= 1e-12:
                     continue
                 target_block = block_covering_cell(target_y, target_x)
-                if target_block is not None and is_conveyor_block_id(target_block.block_ID):
+                if target_block is not None and is_cloggable_transport_block_id(target_block.block_ID):
                     target_capacity = block_item_input_capacity(target_block, item_id)
                     if mixed_transport_input_clogs_transport(item_id, target_y, target_x, target_capacity, gate_y, gate_x):
                         continue
@@ -2622,7 +2973,7 @@ def build_capacity_graph_for_item(item_id: int):
             if target_block is not None and is_gate_block_id(target_block.block_ID):
                 if not gate_accepts_input_from(item_id, target_y, target_x, sorter_y, sorter_x):
                     continue
-            if target_block is not None and is_conveyor_block_id(target_block.block_ID):
+            if target_block is not None and is_cloggable_transport_block_id(target_block.block_ID):
                 target_capacity = block_item_input_capacity(target_block, item_id)
                 if mixed_transport_input_clogs_transport(item_id, target_y, target_x, target_capacity, sorter_y, sorter_x):
                     continue
@@ -2663,7 +3014,7 @@ def build_capacity_graph_for_item(item_id: int):
                 continue
             if is_gate_block_id(target_block.block_ID) and not gate_accepts_input_from(item_id, target_y, target_x, junction_y, junction_x):
                 continue
-            if is_conveyor_block_id(target_block.block_ID):
+            if is_cloggable_transport_block_id(target_block.block_ID):
                 target_capacity = block_item_input_capacity(target_block, item_id)
                 if mixed_transport_input_clogs_transport(item_id, target_y, target_x, target_capacity, junction_y, junction_x):
                     continue

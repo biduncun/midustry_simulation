@@ -5,7 +5,7 @@ import simulation_core as sc
 
 FLOW_EPSILON = 1e-6
 
-DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_inv_sorter.json")
+DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_TEMP.json")
 FLOW_COMPARE_PRECISION = 6
 
 def resolve_test_case_path() -> str:
