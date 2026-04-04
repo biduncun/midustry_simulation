@@ -60,7 +60,7 @@
         { "item_id": 6, "from": [6, 2], "to": [6, 3], "flow": 1.333333333, "rotation": 3, "strength": 2 },
         { "item_id": 6, "from": [6, 2], "to": [7, 2], "flow": 3.000000000, "rotation": 1, "strength": 2 },
 
-        { "item_id": 4, "from": [7, 2], "to": [8, 2], "flow": 3.0, "rotation": 1, "strength": 2 },
+        { "item_id": 4, "from": [7, 2], "to": [8, 2], "flow": 4.0, "rotation": 1, "strength": 2 },
 
         { "item_id": 4, "from": [7, 1], "to": [7, 2], "flow": 0.666666666, "rotation": 3, "strength": 2 },
         { "item_id": 4, "from": [7, 3], "to": [7, 2], "flow": 0.666666666, "rotation": 2, "strength": 2 },

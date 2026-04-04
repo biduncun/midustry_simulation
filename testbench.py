@@ -1,27 +1,37 @@
 import sys
+import math
 from pathlib import Path
 
 import simulation_core as sc
 
 FLOW_EPSILON = 1e-6
 
-DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_TEMP.json")
-FLOW_COMPARE_PRECISION = 6
-
+DEFAULT_TEST_CASE_PATH = Path(__file__).resolve().with_name("TEST_clog.json")
 def resolve_test_case_path() -> str:
     if len(sys.argv) > 1 and sys.argv[1]:
         return sys.argv[1]
     return str(DEFAULT_TEST_CASE_PATH)
 
 
-def flow_record_key(record: dict) -> tuple:
+def flow_record_signature(record: dict) -> tuple:
     return (
         record["item_id"],
         tuple(record["from"]),
         tuple(record["to"]),
-        round(float(record["flow"]), FLOW_COMPARE_PRECISION),
         record["rotation"],
         record["strength"],
+    )
+
+
+def matches_expected_flow(actual_record: dict, expected_record: dict) -> bool:
+    return (
+        flow_record_signature(actual_record) == flow_record_signature(expected_record)
+        and math.isclose(
+            float(actual_record["flow"]),
+            float(expected_record["flow"]),
+            rel_tol=0.0,
+            abs_tol=FLOW_EPSILON,
+        )
     )
 
 
@@ -51,8 +61,10 @@ def passes_mindustry_expectations(
     expected_records: list[dict],
     expected_no_flow: list[dict],
 ) -> bool:
-    actual_set = {flow_record_key(record) for record in actual_records}
-    if expected_records and not all(flow_record_key(record) in actual_set for record in expected_records):
+    if expected_records and not all(
+        any(matches_expected_flow(actual_record, expected_record) for actual_record in actual_records)
+        for expected_record in expected_records
+    ):
         return False
 
     return not any(
