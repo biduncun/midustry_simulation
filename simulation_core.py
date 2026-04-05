@@ -1189,13 +1189,14 @@ def conveyor_effective_output_capacity(
         if edge_flow <= 1e-12:
             continue
 
+        source_seen = next_seen if (is_gate_block_id(source_block.block_ID) or is_sorter_block_id(source_block.block_ID)) else seen
         source_edge = source_output_edge_info(
             item_id,
             source_y,
             source_x,
             conveyor_y,
             conveyor_x,
-            next_seen,
+            source_seen,
         )
         if source_edge is None:
             continue
@@ -1748,9 +1749,12 @@ def sorter_target_edge_info(
         if edge_flow <= 1e-12:
             return routing_cache_store(None, cache_name, item_id, sorter_y, sorter_x, target_y, target_x, seen=seen)
     elif is_conveyor_block_id(target_block.block_ID):
+        target_seen = set() if seen is None else set(seen)
+        target_seen.add((sorter_y, sorter_x))
+        target_seen.discard((target_y, target_x))
         edge_flow = min(
             float(edge_flow),
-            conveyor_routable_capacity_from_input(item_id, sorter_y, sorter_x, target_y, target_x),
+            conveyor_routable_capacity_from_input(item_id, sorter_y, sorter_x, target_y, target_x, target_seen),
         )
         if edge_flow <= 1e-12:
             return routing_cache_store(None, cache_name, item_id, sorter_y, sorter_x, target_y, target_x, seen=seen)
@@ -1838,7 +1842,9 @@ def sorter_input_sources(
         (sorter_y, sorter_x + 1),
         (sorter_y + 1, sorter_x),
     ):
-        edge = sorter_source_edge_info(item_id, sorter_y, sorter_x, source_y, source_x, next_seen)
+        source_block = block_covering_cell(source_y, source_x)
+        source_seen = next_seen if (source_block is not None and (is_gate_block_id(source_block.block_ID) or is_sorter_block_id(source_block.block_ID))) else seen
+        edge = sorter_source_edge_info(item_id, sorter_y, sorter_x, source_y, source_x, source_seen)
         if edge is None:
             continue
 
@@ -2115,6 +2121,154 @@ def gate_destination_groups(
     return routing_cache_store(tuple(groups), cache_name, item_id, gate_y, gate_x, incoming_y, incoming_x, seen=seen)
 
 
+def branch_feeds_back_to_origin_gate(
+    item_id: int,
+    origin_gate_y: int,
+    origin_gate_x: int,
+    source_y: int,
+    source_x: int,
+    current_y: int,
+    current_x: int,
+    seen_states: set[tuple[int, int, int, int]] | None = None,
+) -> bool:
+    """Return True when a branch eventually routes back into the same gate."""
+    if (current_y, current_x) == (origin_gate_y, origin_gate_x):
+        return True
+
+    if seen_states is None:
+        seen_states = set()
+
+    state = (source_y, source_x, current_y, current_x)
+    if state in seen_states:
+        return False
+
+    current_block = block_covering_cell(current_y, current_x)
+    if current_block is None or current_block.is_factory or current_block.block_ID == BLOCK_ID_item_void:
+        return False
+
+    next_seen_states = set(seen_states)
+    next_seen_states.add(state)
+
+    if is_conveyor_block_id(current_block.block_ID):
+        output_cell = conveyor_output_cell(current_block)
+        if output_cell is None:
+            return False
+        return branch_feeds_back_to_origin_gate(
+            item_id,
+            origin_gate_y,
+            origin_gate_x,
+            current_y,
+            current_x,
+            output_cell[0],
+            output_cell[1],
+            next_seen_states,
+        )
+
+    if is_gate_block_id(current_block.block_ID):
+        for candidate_group in gate_candidate_groups(current_block.block_ID, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_feeds_back_to_origin_gate(
+                    item_id,
+                    origin_gate_y,
+                    origin_gate_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if is_sorter_block_id(current_block.block_ID):
+        for candidate_group in sorter_candidate_groups(item_id, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_feeds_back_to_origin_gate(
+                    item_id,
+                    origin_gate_y,
+                    origin_gate_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if current_block.block_ID == BLOCK_ID_junction:
+        next_y = current_y + (current_y - source_y)
+        next_x = current_x + (current_x - source_x)
+        if not (0 <= next_y < GRID_H and 0 <= next_x < GRID_W):
+            return False
+        if block_covering_cell(next_y, next_x) is None:
+            return False
+        return branch_feeds_back_to_origin_gate(
+            item_id,
+            origin_gate_y,
+            origin_gate_x,
+            current_y,
+            current_x,
+            next_y,
+            next_x,
+            next_seen_states,
+        )
+
+    return False
+
+
+def gate_group_target_capacities(
+    item_id: int,
+    gate_y: int,
+    gate_x: int,
+    incoming_y: int,
+    incoming_x: int,
+    group: tuple[tuple[int, int], ...] | list[tuple[int, int]],
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[dict[tuple[int, int], float], bool]:
+    """Return branch capacities for one gate group and whether it blocks later groups."""
+    capacities_by_target: dict[tuple[int, int], float] = {}
+    feedback_capacities: dict[tuple[int, int], float] = {}
+
+    for target_y, target_x in group:
+        available_capacity = gate_target_available_capacity(
+            item_id,
+            gate_y,
+            gate_x,
+            target_y,
+            target_x,
+            seen,
+        )
+        if available_capacity > 1e-12:
+            capacities_by_target[(target_y, target_x)] = available_capacity
+            continue
+
+        target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen)
+        if target_edge is None:
+            continue
+
+        if branch_feeds_back_to_origin_gate(
+            item_id,
+            gate_y,
+            gate_x,
+            gate_y,
+            gate_x,
+            target_y,
+            target_x,
+        ):
+            feedback_capacities[(target_y, target_x)] = float(target_edge[0])
+
+    if capacities_by_target:
+        capacities_by_target.update(feedback_capacities)
+        return capacities_by_target, False
+
+    return {}, bool(feedback_capacities or group)
+
+
 def gate_routes_to_target(
     item_id: int,
     gate_y: int,
@@ -2201,6 +2355,7 @@ def gate_primary_input(
         if edge is None:
             continue
 
+        source_seen = next_seen if is_gate_block_id(source_block.block_ID) else seen
         candidate_priority = -1
         candidate_flow = gate_source_output_capacity_to_target(
             item_id,
@@ -2208,18 +2363,18 @@ def gate_primary_input(
             incoming_x,
             gate_y,
             gate_x,
-            next_seen,
+            source_seen,
         )
         if candidate_flow <= 1e-12 and is_gate_block_id(source_block.block_ID):
-            if gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, next_seen) and gate_accepts_input_from(
+            if gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, source_seen) and gate_accepts_input_from(
                 item_id,
                 gate_y,
                 gate_x,
                 incoming_y,
                 incoming_x,
-                next_seen,
+                source_seen,
             ):
-                candidate_flow = gate_incoming_capacity(item_id, incoming_y, incoming_x, next_seen)
+                candidate_flow = gate_incoming_capacity(item_id, incoming_y, incoming_x, source_seen)
         if candidate_flow <= 1e-12:
             continue
 
@@ -2276,6 +2431,13 @@ def gate_routable_output_capacity_from_input(
     if cached_capacity is not ROUTING_CACHE_MISS:
         return float(cached_capacity)
 
+    if seen is None:
+        seen = set()
+
+    gate = (gate_y, gate_x)
+    if gate in seen:
+        return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, incoming_y, incoming_x, seen=seen)
+
     source_block = block_covering_cell(incoming_y, incoming_x)
     source_strength_penalty = 0
     if source_block is not None and (is_sorter_block_id(source_block.block_ID) or is_gate_block_id(source_block.block_ID)):
@@ -2283,36 +2445,17 @@ def gate_routable_output_capacity_from_input(
 
     total_capacity = 0.0
     for group in gate_destination_groups(item_id, gate_y, gate_x, incoming_y, incoming_x, seen):
-        capacities_by_target: dict[tuple[int, int], float] = {}
-        for target_y, target_x in group:
-            target_block = block_covering_cell(target_y, target_x)
-            if target_block is None:
-                continue
-
-            target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen)
-            if target_edge is None:
-                continue
-
-            target_capacity, _rotation, target_strength = target_edge
-
-            if is_gate_block_id(target_block.block_ID):
-                if max(target_strength - 1 - source_strength_penalty, 0) <= 0:
-                    continue
-                next_seen = set() if seen is None else set(seen)
-                next_seen.add((gate_y, gate_x))
-                next_seen.discard((target_y, target_x))
-                target_capacity = min(
-                    target_capacity,
-                    gate_routable_output_capacity_from_input(item_id, target_y, target_x, gate_y, gate_x, next_seen),
-                )
-            elif is_conveyor_block_id(target_block.block_ID):
-                target_capacity = min(
-                    target_capacity,
-                    conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x),
-                )
-
-            if target_capacity > 1e-12:
-                capacities_by_target[(target_y, target_x)] = target_capacity
+        capacities_by_target, blocking_group = gate_group_target_capacities(
+            item_id,
+            gate_y,
+            gate_x,
+            incoming_y,
+            incoming_x,
+            group,
+            seen,
+        )
+        if blocking_group:
+            break
 
         total_capacity += gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
@@ -2385,7 +2528,7 @@ def conveyor_routable_capacity_from_input(
         )
 
     if is_sorter_block_id(output_block.block_ID):
-        if not sorter_has_valid_output(item_id, output_y, output_x, conveyor_y, conveyor_x):
+        if not sorter_has_valid_output(item_id, output_y, output_x, conveyor_y, conveyor_x, next_seen):
             return routing_cache_store(0.0, cache_name, item_id, incoming_y, incoming_x, conveyor_y, conveyor_x, seen=seen)
         return routing_cache_store(float(incoming_capacity), cache_name, item_id, incoming_y, incoming_x, conveyor_y, conveyor_x, seen=seen)
 
@@ -2771,9 +2914,12 @@ def gate_target_available_capacity(
             factory_downstream_input_capacity(target_block, item_id),
         )
     elif is_conveyor_block_id(target_block.block_ID):
+        next_seen = set() if seen is None else set(seen)
+        next_seen.add((gate_y, gate_x))
+        next_seen.discard((target_y, target_x))
         target_capacity = min(
             target_capacity,
-            conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x),
+            conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x, next_seen),
         )
 
     return routing_cache_store(target_capacity, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
@@ -2806,13 +2952,15 @@ def gate_incoming_capacity(
         if edge is None:
             continue
 
+        source_block = block_covering_cell(incoming_y, incoming_x)
+        source_seen = next_seen if source_block is not None and is_gate_block_id(source_block.block_ID) else seen
         source_output = gate_source_output_capacity_to_target(
             item_id,
             incoming_y,
             incoming_x,
             gate_y,
             gate_x,
-            next_seen,
+            source_seen,
         )
         if source_output <= 1e-12:
             continue
@@ -2834,12 +2982,17 @@ def gate_total_output_capacity(
 
     total_capacity = 0.0
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
-        capacities_by_target: dict[tuple[int, int], float] = {}
-        for target_y, target_x in group:
-            target_capacity = gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen)
-            if target_capacity <= 1e-12:
-                continue
-            capacities_by_target[(target_y, target_x)] = target_capacity
+        capacities_by_target, blocking_group = gate_group_target_capacities(
+            item_id,
+            gate_y,
+            gate_x,
+            primary_input[0],
+            primary_input[1],
+            group,
+            seen,
+        )
+        if blocking_group:
+            break
         total_capacity += gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
     if not limit_by_incoming:
@@ -2921,19 +3074,17 @@ def gate_output_capacity_to_target(
 
     remaining_capacity = incoming_capacity
     for group in gate_destination_groups(item_id, gate_y, gate_x, primary_input[0], primary_input[1], seen):
-        capacities_by_target: dict[tuple[int, int], float] = {}
-        for group_target_y, group_target_x in group:
-            available_capacity = gate_target_available_capacity(
-                item_id,
-                gate_y,
-                gate_x,
-                group_target_y,
-                group_target_x,
-                seen,
-            )
-            if available_capacity <= 1e-12:
-                continue
-            capacities_by_target[(group_target_y, group_target_x)] = available_capacity
+        capacities_by_target, blocking_group = gate_group_target_capacities(
+            item_id,
+            gate_y,
+            gate_x,
+            primary_input[0],
+            primary_input[1],
+            group,
+            seen,
+        )
+        if blocking_group:
+            break
 
         group_capacity = gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target)
 
@@ -3790,16 +3941,21 @@ def build_capacity_graph_for_item(item_id: int):
             if remaining_capacity <= 1e-12:
                 break
 
+            target_capacities, blocking_group = gate_group_target_capacities(
+                item_id,
+                gate_y,
+                gate_x,
+                primary_input[0],
+                primary_input[1],
+                group,
+                None,
+            )
+            if blocking_group:
+                break
+
             capacities_by_target: dict[tuple[int, int], tuple[float, int, int]] = {}
             for target_y, target_x in group:
-                target_available_capacity = gate_target_available_capacity(
-                    item_id,
-                    gate_y,
-                    gate_x,
-                    target_y,
-                    target_x,
-                    None,
-                )
+                target_available_capacity = target_capacities.get((target_y, target_x), 0.0)
                 if target_available_capacity <= 1e-12:
                     continue
                 target_block = block_covering_cell(target_y, target_x)
