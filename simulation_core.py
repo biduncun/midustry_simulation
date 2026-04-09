@@ -1282,6 +1282,33 @@ def bridge_accepts_local_input(bridge_block: Block, delta_y: int, delta_x: int) 
     return (delta_y, delta_x) != (step_y, step_x)
 
 
+def bridge_has_output_side_bridge_input(bridge_y: int, bridge_x: int) -> bool:
+    bridge_block = block_covering_cell(bridge_y, bridge_x)
+    if bridge_block is None or bridge_block.block_ID != BLOCK_ID_bridge_conveyor:
+        return False
+
+    step_y, step_x = ROTATION_CHANGE[bridge_block.rotation]
+    for source_y, source_x in positions_for_block(BLOCK_ID_bridge_conveyor):
+        if (source_y, source_x) == (bridge_y, bridge_x):
+            continue
+
+        source_block = block_covering_cell(source_y, source_x)
+        if source_block is None:
+            continue
+        if (bridge_y, bridge_x) not in bridge_output_targets(source_block):
+            continue
+
+        delta_y = source_y - bridge_y
+        delta_x = source_x - bridge_x
+        if step_y != 0:
+            if delta_x == 0 and delta_y * step_y > 0:
+                return True
+        elif delta_y == 0 and delta_x * step_x > 0:
+            return True
+
+    return False
+
+
 def distribute_capped_equal_share(
     deliverable_capacity: float,
     capacities_by_target: dict[tuple[int, int], float],
@@ -1546,6 +1573,7 @@ def bridge_incoming_capacity(
     next_seen.add(bridge)
 
     total_incoming = 0.0
+    has_output_side_bridge_input = bridge_has_output_side_bridge_input(bridge_y, bridge_x)
     direct_sources = set(items_in[item_id][bridge_y][bridge_x].destinations)
     for source_y, source_x in direct_sources:
         direct_edge = get_best_destination_entry(items_in[item_id][bridge_y][bridge_x], source_y, source_x)
@@ -1557,7 +1585,11 @@ def bridge_incoming_capacity(
         source_edge = source_output_edge_info(item_id, source_y, source_x, bridge_y, bridge_x, next_seen)
         if source_edge is not None:
             incoming_capacity = min(float(direct_edge[0]), float(source_edge[0]))
-        elif source_block is not None and source_block.block_ID == BLOCK_ID_item_source:
+        elif (
+            not has_output_side_bridge_input
+            and source_block is not None
+            and source_block.block_ID == BLOCK_ID_item_source
+        ):
             source_capacity = block_item_output_capacity(source_block, item_id)
             if source_capacity > 1e-12:
                 incoming_capacity = min(float(direct_edge[0]), source_capacity)
@@ -3487,6 +3519,11 @@ def item_source_output_capacities(
     for target_y, target_x in sorted(candidate_targets):
         target_block = block_covering_cell(target_y, target_x)
         if target_block is None:
+            continue
+        if (
+            target_block.block_ID == BLOCK_ID_bridge_conveyor
+            and bridge_has_output_side_bridge_input(target_y, target_x)
+        ):
             continue
         target_capacity = 0.0
         if is_sorter_block_id(target_block.block_ID):
