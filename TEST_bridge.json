@@ -319,7 +319,7 @@
 
         { "item_id": 4, "from": [2, 6], "to": [2, 7], "flow": 0.666666666, "rotation": 3, "strength": 2 },
 
-        { "item_id": 6, "from": [2, 1], "to": [2, 2], "flow": 4, "rotation": 3, "strength": 22 }
+        { "item_id": 6, "from": [2, 1], "to": [2, 2], "flow": 4, "rotation": 3, "strength": 2 }
         
       ],
       "expected_no_flow": [
