@@ -54,8 +54,8 @@ ROTATION_RIGHT = 3
 
 ROTATION_CHANGE = [[-1,0],[1,0],[0,-1],[0,1]]
 
-GRID_W = 6
-GRID_H = 6
+GRID_W = 12
+GRID_H = 12
 
 factory_input_reachability_cache: dict[int, set[int]] = {}
 factory_effective_input_capacity_cache: dict[tuple[int, int, int], float] = {}
@@ -63,6 +63,7 @@ factory_effective_input_capacity_in_progress: set[tuple[int, int, int]] = set()
 capacity_graph_cache: dict[tuple[bool, int], tuple[object, dict[tuple[int, int], tuple[int, int]], dict[tuple[int, int], tuple[int, int]]]] = {}
 capacity_graph_build_in_progress: set[tuple[bool, int]] = set()
 routing_query_cache: dict[tuple[object, ...], object] = {}
+gate_output_strength_penalty_in_progress: set[tuple[int, int, int, tuple[tuple[int, int], ...]]] = set()
 reachability_build_depth = 0
 ROUTING_CACHE_MISS = object()
 ROUTING_CACHE_ENABLED_NAMES = {
@@ -483,6 +484,7 @@ def clear_runtime_caches() -> None:
     global factory_effective_input_capacity_in_progress, capacity_graph_cache
     global capacity_graph_build_in_progress
     global routing_query_cache
+    global gate_output_strength_penalty_in_progress
     global reachability_build_depth
     factory_input_reachability_cache = {}
     factory_effective_input_capacity_cache = {}
@@ -490,6 +492,7 @@ def clear_runtime_caches() -> None:
     capacity_graph_cache = {}
     capacity_graph_build_in_progress = set()
     routing_query_cache = {}
+    gate_output_strength_penalty_in_progress = set()
     reachability_build_depth = 0
 
 
@@ -2298,7 +2301,7 @@ def gate_group_target_capacities(
         capacities_by_target.update(feedback_capacities)
         return capacities_by_target, False
 
-    return {}, bool(feedback_capacities or group)
+    return {}, bool(feedback_capacities)
 
 
 def gate_routes_to_target(
@@ -2437,16 +2440,29 @@ def gate_output_strength_penalty(
     gate_x: int,
     seen: set[tuple[int, int]] | None = None,
 ) -> int:
-    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
-    if primary_input is None:
-        return 0
+    if seen is None:
+        seen = set()
 
-    primary_input_block = block_covering_cell(primary_input[0], primary_input[1])
-    if primary_input_block is None:
-        return 0
-    if is_gate_block_id(primary_input_block.block_ID) or is_sorter_block_id(primary_input_block.block_ID):
+    state = (item_id, gate_y, gate_x, tuple(sorted(seen)))
+    if state in gate_output_strength_penalty_in_progress:
+        # A repeated strength probe means this branch depends on another router
+        # finishing first. Charge the router penalty and let the capacity walk unwind.
         return 1
-    return 0
+
+    gate_output_strength_penalty_in_progress.add(state)
+    try:
+        primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
+        if primary_input is None:
+            return 0
+
+        primary_input_block = block_covering_cell(primary_input[0], primary_input[1])
+        if primary_input_block is None:
+            return 0
+        if is_gate_block_id(primary_input_block.block_ID) or is_sorter_block_id(primary_input_block.block_ID):
+            return 1
+        return 0
+    finally:
+        gate_output_strength_penalty_in_progress.discard(state)
 
 
 def gate_routable_output_capacity_from_input(
