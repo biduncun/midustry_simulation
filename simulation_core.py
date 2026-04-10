@@ -54,8 +54,8 @@ ROTATION_RIGHT = 3
 
 ROTATION_CHANGE = [[-1,0],[1,0],[0,-1],[0,1]]
 
-GRID_W = 12
-GRID_H = 12
+GRID_W = 6
+GRID_H = 6
 
 factory_input_reachability_cache: dict[int, set[int]] = {}
 factory_effective_input_capacity_cache: dict[tuple[int, int, int], float] = {}

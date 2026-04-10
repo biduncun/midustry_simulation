@@ -182,8 +182,6 @@
         { "y": 4, "x": 4, "block_id": 46, "rotation": 0, "config": 0 },
         { "y": 4, "x": 5, "block_id": 54, "rotation": 0, "config": 0 },
         { "y": 4, "x": 6, "block_id": 130, "rotation": 0, "config": 6 },
-        { "y": 3, "x": 5, "block_id": 130, "rotation": 0, "config": 6 },
-        
         { "y": 5, "x": 3, "block_id": 130, "rotation": 0, "config": 0 },
         { "y": 3, "x": 5, "block_id": 130, "rotation": 0, "config": 0 },
         { "y": 5, "x": 5, "block_id": 130, "rotation": 0, "config": 0 }
