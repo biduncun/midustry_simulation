@@ -23,6 +23,28 @@
         { "item_id": 6, "from": [2, 2], "to": [3, 2], "flow": 1000, "rotation": 1, "strength": 0 }
 
       ]
+    },
+        {
+      "placements": [
+        { "y": 2, "x": 0, "block_id": 129, "rotation": 0, "config": 6 },
+        
+        { "y": 2, "x": 1, "block_id": 54, "rotation": 0, "config": 0 },
+        { "y": 2, "x": 2, "block_id": 50, "rotation": 0, "config": 6 },
+        { "y": 1, "x": 1, "block_id": 50, "rotation": 0, "config": 6 },
+        { "y": 1, "x": 2, "block_id": 53, "rotation": 0, "config": 7 },
+        
+        
+        { "y": 3, "x": 2, "block_id": 130, "rotation": 0, "config": 0 }
+        
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [2, 0], "to": [2, 1], "flow": 1000, "rotation": 3, "strength": 2 },
+
+        { "item_id": 6, "from": [2, 1], "to": [2, 2], "flow": 1000, "rotation": 3, "strength": 1 },
+
+        { "item_id": 6, "from": [2, 2], "to": [3, 2], "flow": 1000, "rotation": 1, "strength": 0 }
+
+      ]
     }
   ]
 }
