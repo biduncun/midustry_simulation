@@ -3694,6 +3694,21 @@ def gate_target_available_capacity(
                 target_capacity,
                 factory_downstream_input_capacity(target_block, item_id),
             )
+        elif target_block.block_ID == BLOCK_ID_junction:
+            junction_output_y = target_y + (target_y - gate_y)
+            junction_output_x = target_x + (target_x - gate_x)
+            if not (0 <= junction_output_y < GRID_H and 0 <= junction_output_x < GRID_W):
+                return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+            if block_covering_cell(junction_output_y, junction_output_x) is None:
+                return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+            junction_edge = get_best_destination_entry(
+                items_in[item_id][junction_output_y][junction_output_x],
+                target_y,
+                target_x,
+            )
+            if junction_edge is None:
+                return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+            target_capacity = min(target_capacity, float(junction_edge[0]))
         elif is_conveyor_block_id(target_block.block_ID):
             next_seen = set() if seen is None else set(seen)
             next_seen.add((gate_y, gate_x))
