@@ -54,8 +54,13 @@ ROTATION_RIGHT = 3
 
 ROTATION_CHANGE = [[-1,0],[1,0],[0,-1],[0,1]]
 
-GRID_W = 6
-GRID_H = 6
+DEFAULT_GRID_W = 12
+DEFAULT_GRID_H = 12
+MIN_TEST_GRID_W = 6
+MIN_TEST_GRID_H = 6
+
+GRID_W = DEFAULT_GRID_W
+GRID_H = DEFAULT_GRID_H
 
 factory_input_reachability_cache: dict[int, set[int]] = {}
 factory_effective_input_capacity_cache: dict[tuple[int, int, int], float] = {}
@@ -67,6 +72,9 @@ source_output_edge_info_in_progress: set[tuple[int, int, int, int, int, object]]
 sorter_has_valid_output_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 gate_has_valid_output_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 gate_output_strength_penalty_in_progress: set[tuple[int, int, int, object]] = set()
+gate_routable_output_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
+conveyor_routable_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, object]] = set()
+gate_target_available_capacity_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 reachability_build_depth = 0
 last_actual_flow_layout_signature: tuple[object, ...] | None = None
 last_actual_flow_result = None
@@ -562,6 +570,9 @@ def clear_runtime_caches() -> None:
     global sorter_has_valid_output_in_progress
     global gate_has_valid_output_in_progress
     global gate_output_strength_penalty_in_progress
+    global gate_routable_output_capacity_from_input_in_progress
+    global conveyor_routable_capacity_from_input_in_progress
+    global gate_target_available_capacity_in_progress
     global reachability_build_depth
     global last_actual_flow_layout_signature, last_actual_flow_result
     global last_actual_flow_factory_input_capacities
@@ -576,6 +587,9 @@ def clear_runtime_caches() -> None:
     sorter_has_valid_output_in_progress = set()
     gate_has_valid_output_in_progress = set()
     gate_output_strength_penalty_in_progress = set()
+    gate_routable_output_capacity_from_input_in_progress = set()
+    conveyor_routable_capacity_from_input_in_progress = set()
+    gate_target_available_capacity_in_progress = set()
     reachability_build_depth = 0
     last_actual_flow_layout_signature = None
     last_actual_flow_result = None
@@ -1486,9 +1500,20 @@ def bridge_terminal_target_infos(
 ) -> list[tuple[int, int, int, float]]:
     """Return reachable terminal bridge targets with their per-item capacities."""
     target_infos: list[tuple[int, int, int, float]] = []
+    bridge_y, bridge_x = bridge_block.position
     for target_y, target_x, target_rotation in bridge_terminal_outputs(bridge_block):
         target_block = block_covering_cell(target_y, target_x)
         if target_block is None:
+            continue
+        if branch_feeds_back_to_origin_bridge(
+            item_id,
+            bridge_y,
+            bridge_x,
+            bridge_y,
+            bridge_x,
+            target_y,
+            target_x,
+        ):
             continue
         if target_block.block_ID == BLOCK_ID_bridge_conveyor:
             target_capacity = bridge_effective_capacity(target_block)
@@ -2618,6 +2643,264 @@ def branch_feeds_back_to_origin_gate(
     return False
 
 
+def branch_reaches_terminal_without_origin_gate(
+    item_id: int,
+    origin_gate_y: int,
+    origin_gate_x: int,
+    source_y: int,
+    source_x: int,
+    current_y: int,
+    current_x: int,
+    seen_states: set[tuple[int, int, int, int]] | None = None,
+) -> bool:
+    """Return True when a branch can reach a terminal without revisiting the origin gate."""
+    if (current_y, current_x) == (origin_gate_y, origin_gate_x):
+        return False
+
+    if seen_states is None:
+        seen_states = set()
+
+    state = (source_y, source_x, current_y, current_x)
+    if state in seen_states:
+        return False
+
+    current_block = block_covering_cell(current_y, current_x)
+    if current_block is None:
+        return False
+    if current_block.is_factory or current_block.block_ID == BLOCK_ID_item_void:
+        return True
+
+    next_seen_states = set(seen_states)
+    next_seen_states.add(state)
+
+    if is_conveyor_block_id(current_block.block_ID):
+        output_cell = conveyor_output_cell(current_block)
+        if output_cell is None:
+            return False
+        return branch_reaches_terminal_without_origin_gate(
+            item_id,
+            origin_gate_y,
+            origin_gate_x,
+            current_y,
+            current_x,
+            output_cell[0],
+            output_cell[1],
+            next_seen_states,
+        )
+
+    if is_gate_block_id(current_block.block_ID):
+        for candidate_group in gate_candidate_groups(current_block.block_ID, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_reaches_terminal_without_origin_gate(
+                    item_id,
+                    origin_gate_y,
+                    origin_gate_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if is_sorter_block_id(current_block.block_ID):
+        for candidate_group in sorter_candidate_groups(item_id, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_reaches_terminal_without_origin_gate(
+                    item_id,
+                    origin_gate_y,
+                    origin_gate_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if current_block.block_ID == BLOCK_ID_junction:
+        next_y = current_y + (current_y - source_y)
+        next_x = current_x + (current_x - source_x)
+        if not (0 <= next_y < GRID_H and 0 <= next_x < GRID_W):
+            return False
+        if block_covering_cell(next_y, next_x) is None:
+            return False
+        return branch_reaches_terminal_without_origin_gate(
+            item_id,
+            origin_gate_y,
+            origin_gate_x,
+            current_y,
+            current_x,
+            next_y,
+            next_x,
+            next_seen_states,
+        )
+
+    if current_block.block_ID == BLOCK_ID_bridge_conveyor:
+        link_target = bridge_link_target(current_block)
+        if link_target is not None:
+            return branch_reaches_terminal_without_origin_gate(
+                item_id,
+                origin_gate_y,
+                origin_gate_x,
+                current_y,
+                current_x,
+                link_target[0],
+                link_target[1],
+                next_seen_states,
+            )
+        for target_y, target_x in bridge_output_targets(current_block):
+            if branch_reaches_terminal_without_origin_gate(
+                item_id,
+                origin_gate_y,
+                origin_gate_x,
+                current_y,
+                current_x,
+                target_y,
+                target_x,
+                next_seen_states,
+            ):
+                return True
+        return False
+
+    return False
+
+
+def branch_feeds_back_to_origin_bridge(
+    item_id: int,
+    origin_bridge_y: int,
+    origin_bridge_x: int,
+    source_y: int,
+    source_x: int,
+    current_y: int,
+    current_x: int,
+    seen_states: set[tuple[int, int, int, int]] | None = None,
+) -> bool:
+    """Return True when a bridge terminal branch eventually routes back to the same bridge."""
+    if (current_y, current_x) == (origin_bridge_y, origin_bridge_x):
+        return True
+
+    if seen_states is None:
+        seen_states = set()
+
+    state = (source_y, source_x, current_y, current_x)
+    if state in seen_states:
+        return False
+
+    current_block = block_covering_cell(current_y, current_x)
+    if current_block is None or current_block.is_factory or current_block.block_ID == BLOCK_ID_item_void:
+        return False
+
+    next_seen_states = set(seen_states)
+    next_seen_states.add(state)
+
+    if is_conveyor_block_id(current_block.block_ID):
+        output_cell = conveyor_output_cell(current_block)
+        if output_cell is None:
+            return False
+        return branch_feeds_back_to_origin_bridge(
+            item_id,
+            origin_bridge_y,
+            origin_bridge_x,
+            current_y,
+            current_x,
+            output_cell[0],
+            output_cell[1],
+            next_seen_states,
+        )
+
+    if is_gate_block_id(current_block.block_ID):
+        for candidate_group in gate_candidate_groups(current_block.block_ID, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_feeds_back_to_origin_bridge(
+                    item_id,
+                    origin_bridge_y,
+                    origin_bridge_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if is_sorter_block_id(current_block.block_ID):
+        for candidate_group in sorter_candidate_groups(item_id, current_y, current_x, source_y, source_x):
+            for target_y, target_x in candidate_group:
+                if block_covering_cell(target_y, target_x) is None:
+                    continue
+                if branch_feeds_back_to_origin_bridge(
+                    item_id,
+                    origin_bridge_y,
+                    origin_bridge_x,
+                    current_y,
+                    current_x,
+                    target_y,
+                    target_x,
+                    next_seen_states,
+                ):
+                    return True
+        return False
+
+    if current_block.block_ID == BLOCK_ID_junction:
+        next_y = current_y + (current_y - source_y)
+        next_x = current_x + (current_x - source_x)
+        if not (0 <= next_y < GRID_H and 0 <= next_x < GRID_W):
+            return False
+        if block_covering_cell(next_y, next_x) is None:
+            return False
+        return branch_feeds_back_to_origin_bridge(
+            item_id,
+            origin_bridge_y,
+            origin_bridge_x,
+            current_y,
+            current_x,
+            next_y,
+            next_x,
+            next_seen_states,
+        )
+
+    if current_block.block_ID == BLOCK_ID_bridge_conveyor:
+        link_target = bridge_link_target(current_block)
+        if link_target == (origin_bridge_y, origin_bridge_x):
+            return True
+        if link_target is not None:
+            return branch_feeds_back_to_origin_bridge(
+                item_id,
+                origin_bridge_y,
+                origin_bridge_x,
+                current_y,
+                current_x,
+                link_target[0],
+                link_target[1],
+                next_seen_states,
+            )
+        for target_y, target_x in bridge_output_targets(current_block):
+            if branch_feeds_back_to_origin_bridge(
+                item_id,
+                origin_bridge_y,
+                origin_bridge_x,
+                current_y,
+                current_x,
+                target_y,
+                target_x,
+                next_seen_states,
+            ):
+                return True
+        return False
+
+    return False
+
+
 def gate_group_target_capacities(
     item_id: int,
     gate_y: int,
@@ -2652,6 +2935,14 @@ def gate_group_target_capacities(
             continue
 
         if branch_feeds_back_to_origin_gate(
+            item_id,
+            gate_y,
+            gate_x,
+            gate_y,
+            gate_x,
+            target_y,
+            target_x,
+        ) and not branch_reaches_terminal_without_origin_gate(
             item_id,
             gate_y,
             gate_x,
@@ -2872,7 +3163,6 @@ def gate_routable_output_capacity_from_input(
     gate = (gate_y, gate_x)
     if gate in seen:
         return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, incoming_y, incoming_x, flow_strength, seen=seen)
-
     total_capacity = 0.0
     for group in gate_destination_groups(
         item_id,
@@ -2921,7 +3211,6 @@ def conveyor_routable_capacity_from_input(
     conveyor = (conveyor_y, conveyor_x)
     if conveyor in seen:
         return routing_cache_store(0.0, cache_name, item_id, incoming_y, incoming_x, conveyor_y, conveyor_x, seen=seen)
-
     conveyor_block = block_covering_cell(conveyor_y, conveyor_x)
     if conveyor_block is None or not is_conveyor_block_id(conveyor_block.block_ID):
         return routing_cache_store(0.0, cache_name, item_id, incoming_y, incoming_x, conveyor_y, conveyor_x, seen=seen)
@@ -3354,61 +3643,69 @@ def gate_target_available_capacity(
     if flow_strength <= 0:
         return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
 
-    target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen, flow_strength=flow_strength)
-    if target_edge is None:
+    state = (item_id, gate_y, gate_x, target_y, target_x, flow_strength, routing_seen_key(seen))
+    if state in gate_target_available_capacity_in_progress:
         return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+    gate_target_available_capacity_in_progress.add(state)
 
-    target_capacity, _rotation, target_strength = target_edge
-    target_block = block_covering_cell(target_y, target_x)
-    if target_block is None:
-        return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
-
-    if is_limited_transport_block_id(target_block.block_ID) and mixed_gate_output_clogs_transport(
-        gate_y,
-        gate_x,
-        target_y,
-        target_x,
-        target_capacity,
-        seen,
-    ):
-        return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
-
-    if is_gate_block_id(target_block.block_ID) or is_sorter_block_id(target_block.block_ID):
-        output_strength = max(target_strength - 1 - gate_output_strength_penalty(item_id, gate_y, gate_x, seen), 0)
-        if output_strength <= 0:
+    try:
+        target_edge = gate_target_edge_info(item_id, gate_y, gate_x, target_y, target_x, seen, flow_strength=flow_strength)
+        if target_edge is None:
             return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
-    if is_gate_block_id(target_block.block_ID):
-        if not gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x, seen):
-            return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
-        next_seen = set() if seen is None else set(seen)
-        next_seen.discard((target_y, target_x))
-        target_capacity = min(
-            target_capacity,
-            gate_routable_output_capacity_from_input(
-                item_id,
-                target_y,
-                target_x,
-                gate_y,
-                gate_x,
-                next_seen,
-                flow_strength=output_strength,
-            ),
-        )
-    elif target_block.is_factory:
-        target_capacity = min(
-            target_capacity,
-            factory_downstream_input_capacity(target_block, item_id),
-        )
-    elif is_conveyor_block_id(target_block.block_ID):
-        next_seen = set() if seen is None else set(seen)
-        next_seen.add((gate_y, gate_x))
-        next_seen.discard((target_y, target_x))
-        target_capacity = min(
-            target_capacity,
-            conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x, next_seen),
-        )
 
-    return routing_cache_store(target_capacity, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+        target_capacity, _rotation, target_strength = target_edge
+        target_block = block_covering_cell(target_y, target_x)
+        if target_block is None:
+            return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+
+        if is_limited_transport_block_id(target_block.block_ID) and mixed_gate_output_clogs_transport(
+            gate_y,
+            gate_x,
+            target_y,
+            target_x,
+            target_capacity,
+            seen,
+        ):
+            return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+
+        if is_gate_block_id(target_block.block_ID) or is_sorter_block_id(target_block.block_ID):
+            output_strength = max(target_strength - 1 - gate_output_strength_penalty(item_id, gate_y, gate_x, seen), 0)
+            if output_strength <= 0:
+                return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+        if is_gate_block_id(target_block.block_ID):
+            if not gate_accepts_input_from(item_id, target_y, target_x, gate_y, gate_x, seen):
+                return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+            next_seen = set() if seen is None else set(seen)
+            next_seen.discard((target_y, target_x))
+            target_capacity = min(
+                target_capacity,
+                gate_routable_output_capacity_from_input(
+                    item_id,
+                    target_y,
+                    target_x,
+                    gate_y,
+                    gate_x,
+                    next_seen,
+                    flow_strength=output_strength,
+                ),
+            )
+        elif target_block.is_factory:
+            target_capacity = min(
+                target_capacity,
+                factory_downstream_input_capacity(target_block, item_id),
+            )
+        elif is_conveyor_block_id(target_block.block_ID):
+            next_seen = set() if seen is None else set(seen)
+            next_seen.add((gate_y, gate_x))
+            next_seen.discard((target_y, target_x))
+            target_capacity = min(
+                target_capacity,
+                conveyor_routable_capacity_from_input(item_id, gate_y, gate_x, target_y, target_x, next_seen),
+            )
+
+        return routing_cache_store(target_capacity, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
+    finally:
+        gate_target_available_capacity_in_progress.discard(state)
 
 
 def gate_incoming_capacity(
@@ -3586,6 +3883,8 @@ def gate_output_capacity_to_target(
             flow_strength=primary_input_strength,
         )
         if blocking_group:
+            if not capacities_by_target and (target_y, target_x) not in group:
+                continue
             break
 
         group_capacity = gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target, seen)
@@ -5711,11 +6010,29 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
 
 
 def setup_default_demo() -> None:
+    demo_placements = [
+        {"y": 1, "x": 1, "block_id": BLOCK_ID_graph_press, "rotation": ROTATION_DOWN, "config": 0},
+        {"y": 2, "x": 1, "block_id": BLOCK_ID_item_source, "rotation": ROTATION_DOWN, "config": ITEM_ID_coal},
+        {"y": 1, "x": 3, "block_id": BLOCK_ID_item_void, "rotation": ROTATION_DOWN, "config": 0},
+        {"y": 0, "x": 3, "block_id": BLOCK_ID_item_void, "rotation": ROTATION_DOWN, "config": 0},
+    ]
+    configure_grid_size_for_placements(
+        demo_placements,
+        min_grid_w=MIN_TEST_GRID_W,
+        min_grid_h=MIN_TEST_GRID_H,
+    )
     reset_state()
-    place_block(1, 1, BLOCK_ID_graph_press, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
-    place_block(2, 1, BLOCK_ID_item_source, ROTATION_DOWN, ITEM_ID_coal, foot_print_map, items_in, items_out)
-    place_block(1, 3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
-    place_block(0, 3, BLOCK_ID_item_void, ROTATION_DOWN, 0, foot_print_map, items_in, items_out)
+    for placement in demo_placements:
+        place_block(
+            placement["y"],
+            placement["x"],
+            placement["block_id"],
+            placement["rotation"],
+            placement["config"],
+            foot_print_map,
+            items_in,
+            items_out,
+        )
 
 
 def load_test_case(path: str) -> dict | list[dict]:
@@ -5736,7 +6053,75 @@ def load_test_cases(path: str) -> list[dict]:
     return [loaded]
 
 
+def footprint_cells_for_placement(block_id: int, y: int, x: int) -> list[tuple[int, int]]:
+    if block_id == BLOCK_ID_graph_press:
+        return [(y, x), (y - 1, x), (y - 1, x + 1), (y, x + 1)]
+    return [(y, x)]
+
+
+def required_grid_size_for_placements(
+    placements: list[dict],
+    extra_cells: list[tuple[int, int]] | None = None,
+) -> tuple[int, int]:
+    """Return the minimum (grid_w, grid_h) that fits the schematic footprint."""
+    max_y = 0
+    max_x = 0
+    has_any_cell = False
+
+    for placement in placements:
+        y = int(placement.get("y", 0))
+        x = int(placement.get("x", 0))
+        block_id = int(placement.get("block_id", -1))
+        for cell_y, cell_x in footprint_cells_for_placement(block_id, y, x):
+            if cell_y < 0 or cell_x < 0:
+                continue
+            has_any_cell = True
+            max_y = max(max_y, cell_y)
+            max_x = max(max_x, cell_x)
+
+    for cell_y, cell_x in extra_cells or []:
+        if cell_y < 0 or cell_x < 0:
+            continue
+        has_any_cell = True
+        max_y = max(max_y, int(cell_y))
+        max_x = max(max_x, int(cell_x))
+
+    if not has_any_cell:
+        return 1, 1
+
+    return max(max_x + 1, 1), max(max_y + 1, 1)
+
+
+def configure_grid_size(grid_w: int, grid_h: int) -> None:
+    global GRID_W, GRID_H
+    GRID_W = max(1, int(grid_w))
+    GRID_H = max(1, int(grid_h))
+
+
+def configure_grid_size_for_placements(
+    placements: list[dict],
+    extra_cells: list[tuple[int, int]] | None = None,
+    min_grid_w: int = 1,
+    min_grid_h: int = 1,
+) -> tuple[int, int]:
+    required_w, required_h = required_grid_size_for_placements(placements, extra_cells)
+    grid_w = max(int(min_grid_w), required_w)
+    grid_h = max(int(min_grid_h), required_h)
+    configure_grid_size(grid_w, grid_h)
+    return grid_w, grid_h
+
+
+def required_grid_dimensions_for_test_case(test_case: dict) -> tuple[int, int]:
+    required_w, required_h = required_grid_size_for_placements(test_case.get("placements", []))
+    return required_h, required_w
+
+
 def apply_test_case(test_case: dict) -> None:
+    configure_grid_size_for_placements(
+        test_case.get("placements", []),
+        min_grid_w=MIN_TEST_GRID_W,
+        min_grid_h=MIN_TEST_GRID_H,
+    )
     reset_state()
     for placement in test_case.get("placements", []):
         place_block(

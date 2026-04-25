@@ -45,6 +45,250 @@
         { "item_id": 6, "from": [2, 2], "to": [3, 2], "flow": 1000, "rotation": 1, "strength": 0 }
 
       ]
+    },
+    {
+      "name": "GNN generated simulator crash",
+      "error": "RecursionError",
+      "placements": [
+        {
+          "y": 3,
+          "x": 1,
+          "block_id": 129,
+          "rotation": 0,
+          "config": 6
+        },
+        {
+          "y": 0,
+          "x": 4,
+          "block_id": 130,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 2,
+          "block_id": 45,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 3,
+          "block_id": 45,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 4,
+          "block_id": 47,
+          "rotation": 0,
+          "config": 4
+        },
+        {
+          "y": 2,
+          "x": 2,
+          "block_id": 45,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 3,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 5,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 2,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 4,
+          "block_id": 47,
+          "rotation": 0,
+          "config": 2
+        },
+        
+        {
+          "y": 3,
+          "x": 5,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 1,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 2,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 3,
+          "block_id": 45,
+          "rotation": 2,
+          "config": 0
+        }
+      ],
+      "expected_flow": [
+        { "item_id": 6, "from": [1, 4], "to": [0, 4], "flow": 11.0 ,"rotation": 0, "strength": 2}
+      ]
+    }
+    ,{
+      "name": "GNN generated simulator crash",
+      "error": "RecursionError",
+      "placements": [
+        {
+          "y": 3,
+          "x": 1,
+          "block_id": 129,
+          "rotation": 0,
+          "config": 6
+        },
+        {
+          "y": 0,
+          "x": 4,
+          "block_id": 130,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 2,
+          "block_id": 45,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 3,
+          "block_id": 45,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 4,
+          "block_id": 47,
+          "rotation": 0,
+          "config": 4
+        },
+        {
+          "y": 2,
+          "x": 2,
+          "block_id": 45,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 3,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 5,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 2,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 4,
+          "block_id": 47,
+          "rotation": 1,
+          "config": 4
+        },
+        
+        {
+          "y": 3,
+          "x": 5,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 1,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 2,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 3,
+          "block_id": 45,
+          "rotation": 2,
+          "config": 0
+        }
+      ],
+      "expected_no_flow": [
+        { "item_id": 6, "from": [1, 4], "to": [0, 4], "rotation": 0, "strength": 2 }
+      ]
     }
   ]
 }
