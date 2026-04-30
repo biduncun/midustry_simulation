@@ -2459,7 +2459,7 @@ def gate_has_valid_output(
     if seen is None:
         seen = set()
 
-    if flow_strength <= 0:
+    if flow_strength < 0:
         return routing_cache_store(False, cache_name, item_id, gate_y, gate_x, incoming_y, incoming_x, flow_strength, seen=seen)
 
     state = (item_id, gate_y, gate_x, incoming_y, incoming_x, flow_strength, routing_seen_key(seen))
@@ -2485,6 +2485,8 @@ def gate_has_valid_output(
                 if target_block is None:
                     continue
                 if is_gate_block_id(target_block.block_ID):
+                    if flow_strength <= 0:
+                        continue
                     if gate_has_valid_output(
                         item_id,
                         target_y,
@@ -3819,6 +3821,7 @@ def distribute_gate_group_capacity(
 
     has_factory_target = False
     has_router_target = False
+    prefer_factory_targets = False
     for target in remaining_targets:
         target_block = block_covering_cell(target[0], target[1])
         if target_block is None:
@@ -3831,12 +3834,18 @@ def distribute_gate_group_capacity(
             or target_block.block_ID == BLOCK_ID_junction
         ):
             has_router_target = True
+        if target_block.block_ID == BLOCK_ID_junction:
+            prefer_factory_targets = True
 
     if has_factory_target and has_router_target:
         ordered_targets = sorted(
             remaining_targets,
             key=lambda target: (
-                block_covering_cell(target[0], target[1]).is_factory if block_covering_cell(target[0], target[1]) is not None else False,
+                (
+                    not (block_covering_cell(target[0], target[1]).is_factory if block_covering_cell(target[0], target[1]) is not None else False)
+                    if prefer_factory_targets
+                    else (block_covering_cell(target[0], target[1]).is_factory if block_covering_cell(target[0], target[1]) is not None else False)
+                ),
                 -remaining_targets[target],
                 target[0],
                 target[1],
@@ -3868,64 +3877,92 @@ def gate_output_capacity_to_target(
     if cached_capacity is not ROUTING_CACHE_MISS:
         return float(cached_capacity)
 
-    primary_input = gate_primary_input(item_id, gate_y, gate_x, seen)
-    if primary_input is None:
+    gate_block = block_covering_cell(gate_y, gate_x)
+    target_block = block_covering_cell(target_y, target_x)
+    if gate_block is None or not is_gate_block_id(gate_block.block_ID) or target_block is None:
         return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
 
-    incoming_capacity = gate_incoming_capacity(item_id, gate_y, gate_x, seen)
-    if incoming_capacity <= 1e-12:
+    total_gate_incoming_capacity = gate_incoming_capacity(item_id, gate_y, gate_x, seen)
+    if total_gate_incoming_capacity <= 1e-12:
         return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
 
-    primary_input_strength = router_input_flow_strength_from_block(block_covering_cell(primary_input[0], primary_input[1]))
-    remaining_capacity = incoming_capacity
-    for group in gate_destination_groups(
-        item_id,
-        gate_y,
-        gate_x,
-        primary_input[0],
-        primary_input[1],
-        seen,
-        flow_strength=primary_input_strength,
-    ):
-        capacities_by_target, blocking_group = gate_group_target_capacities(
+    total_target_capacity = 0.0
+    for incoming_y, incoming_x in items_in[item_id][gate_y][gate_x].destinations:
+        source_block = block_covering_cell(incoming_y, incoming_x)
+        if source_block is None:
+            continue
+
+        source_seen = seen
+        if is_gate_block_id(source_block.block_ID):
+            source_seen = set() if seen is None else set(seen)
+            source_seen.add((gate_y, gate_x))
+
+        source_output_capacity = gate_source_output_capacity_to_target(
+            item_id,
+            incoming_y,
+            incoming_x,
+            gate_y,
+            gate_x,
+            source_seen,
+        )
+        if source_output_capacity <= 1e-12:
+            continue
+
+        incoming_strength = router_input_flow_strength_from_block(source_block)
+        remaining_source_capacity = source_output_capacity
+        for group in gate_destination_groups(
             item_id,
             gate_y,
             gate_x,
-            primary_input[0],
-            primary_input[1],
-            group,
+            incoming_y,
+            incoming_x,
             seen,
-            flow_strength=primary_input_strength,
-        )
-        if blocking_group:
-            if not capacities_by_target and (target_y, target_x) not in group:
-                continue
-            break
-
-        group_capacity = gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target, seen)
-
-        if group_capacity <= 1e-12:
-            continue
-
-        deliverable_capacity = min(group_capacity, remaining_capacity)
-        allocated_by_target = distribute_gate_group_capacity(deliverable_capacity, capacities_by_target)
-        if (target_y, target_x) in allocated_by_target:
-            return routing_cache_store(
-                allocated_by_target[(target_y, target_x)],
-                cache_name,
+            flow_strength=incoming_strength,
+        ):
+            capacities_by_target, blocking_group = gate_group_target_capacities(
                 item_id,
                 gate_y,
                 gate_x,
-                target_y,
-                target_x,
-                seen=seen,
+                incoming_y,
+                incoming_x,
+                group,
+                seen,
+                flow_strength=incoming_strength,
             )
+            if blocking_group:
+                if not capacities_by_target and (target_y, target_x) not in group:
+                    continue
+                break
 
-        remaining_capacity -= deliverable_capacity
-        if remaining_capacity <= 1e-12:
-            break
+            group_capacity = gate_group_effective_capacity(item_id, gate_y, gate_x, capacities_by_target, seen)
+            if group_capacity <= 1e-12:
+                continue
 
-    return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
+            deliverable_capacity = min(group_capacity, remaining_source_capacity)
+            allocated_by_target = distribute_gate_group_capacity(deliverable_capacity, capacities_by_target)
+            total_target_capacity += allocated_by_target.get((target_y, target_x), 0.0)
+            remaining_source_capacity -= deliverable_capacity
+            if remaining_source_capacity <= 1e-12:
+                break
+
+    if total_target_capacity <= 1e-12:
+        return routing_cache_store(0.0, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
+
+    if target_block.block_ID == BLOCK_ID_junction:
+        total_target_capacity = min(
+            total_target_capacity,
+            gate_target_available_capacity(item_id, gate_y, gate_x, target_y, target_x, seen),
+        )
+    elif target_block.is_factory:
+        total_target_capacity = min(
+            total_target_capacity,
+            factory_downstream_input_capacity(target_block, item_id),
+        )
+    elif is_sorter_block_id(target_block.block_ID):
+        total_target_capacity = min(total_target_capacity, SORTER_TRANSFER_CAPACITY)
+
+    total_target_capacity = min(total_target_capacity, total_gate_incoming_capacity)
+    return routing_cache_store(total_target_capacity, cache_name, item_id, gate_y, gate_x, target_y, target_x, seen=seen)
 
 
 def gate_accepts_input_from(
@@ -4031,13 +4068,95 @@ def mixed_gate_output_clogs_transport(
     return routing_cache_store(False, cache_name, gate_y, gate_x, target_y, target_x, target_capacity, seen=seen)
 
 
-def junction_output_edge_info(
+def junction_mixed_input_clogs(
+    junction_y: int,
+    junction_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> bool:
+    cache_name = "junction_mixed_input_clogs"
+    cached_result = routing_cache_lookup(cache_name, junction_y, junction_x, seen=seen)
+    if cached_result is not ROUTING_CACHE_MISS:
+        return bool(cached_result)
+
+    if reachability_build_depth > 0:
+        return routing_cache_store(False, cache_name, junction_y, junction_x, seen=seen)
+    if seen is None:
+        seen = set()
+
+    junction = (junction_y, junction_x)
+    if junction in seen:
+        return routing_cache_store(False, cache_name, junction_y, junction_x, seen=seen)
+
+    junction_block = block_covering_cell(junction_y, junction_x)
+    if junction_block is None or junction_block.block_ID != BLOCK_ID_junction:
+        return routing_cache_store(False, cache_name, junction_y, junction_x, seen=seen)
+
+    next_seen = set(seen)
+    next_seen.add(junction)
+    rigid_item_count = 0
+    stranded_rigid_input = False
+
+    for other_item_id in range(1, len(items_in)):
+        item_incoming = 0.0
+        for source_y, source_x in items_in[other_item_id][junction_y][junction_x].destinations:
+            source_block = block_covering_cell(source_y, source_x)
+            if source_block is not None and source_block.is_factory:
+                source_node = node_id(source_y, source_x)
+                if source_node not in factory_actual_output_source_nodes(source_block, other_item_id):
+                    continue
+            if source_assigns_flow(source_block):
+                continue
+            source_edge = source_output_edge_info(
+                other_item_id,
+                source_y,
+                source_x,
+                junction_y,
+                junction_x,
+                next_seen,
+            )
+            if source_edge is None or source_edge[0] <= 1e-12:
+                continue
+
+            item_incoming += float(source_edge[0])
+            target_y = junction_y + (junction_y - source_y)
+            target_x = junction_x + (junction_x - source_x)
+            if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
+                stranded_rigid_input = True
+                continue
+
+            straight_edge = _junction_output_edge_info(
+                other_item_id,
+                junction_y,
+                junction_x,
+                target_y,
+                target_x,
+                seen,
+                enforce_mixed_clog=False,
+            )
+            if straight_edge is None or straight_edge[0] <= 1e-12:
+                stranded_rigid_input = True
+
+        if item_incoming <= 1e-12:
+            continue
+
+        rigid_item_count += 1
+    return routing_cache_store(
+        rigid_item_count > 1 and stranded_rigid_input,
+        cache_name,
+        junction_y,
+        junction_x,
+        seen=seen,
+    )
+
+
+def _junction_output_edge_info(
     item_id: int,
     junction_y: int,
     junction_x: int,
     target_y: int,
     target_x: int,
     seen: set[tuple[int, int]] | None = None,
+    enforce_mixed_clog: bool = True,
 ) -> tuple[float, int, int] | None:
     if seen is None:
         seen = set()
@@ -4071,6 +4190,9 @@ def junction_output_edge_info(
     incoming_capacity, _incoming_rotation, _incoming_strength = incoming_edge
     next_seen = set(seen)
     next_seen.add(junction)
+    if enforce_mixed_clog and junction_mixed_input_clogs(junction_y, junction_x, seen):
+        return None
+
     source_edge = source_output_edge_info(item_id, source_y, source_x, junction_y, junction_x, next_seen)
     if source_edge is None:
         return None
@@ -4078,6 +4200,23 @@ def junction_output_edge_info(
     source_capacity, _source_rotation, _source_strength = source_edge
     if source_capacity <= 1e-12:
         return None
+
+    # A vertical press-facing lane clogs if the press is already emitting a
+    # different item back into that same junction side.
+    if target_block.block_ID == BLOCK_ID_graph_press and target_y != junction_y:
+        for other_item_id in range(1, len(items_in)):
+            if other_item_id == item_id:
+                continue
+            competing_edge = source_output_edge_info(
+                other_item_id,
+                target_y,
+                target_x,
+                junction_y,
+                junction_x,
+                next_seen,
+            )
+            if competing_edge is not None and competing_edge[0] > 1e-12:
+                return None
 
     if is_sorter_block_id(target_block.block_ID):
         target_seen = set(next_seen)
@@ -4123,6 +4262,25 @@ def junction_output_edge_info(
         return None
 
     return output_capacity, rotation, target_strength
+
+
+def junction_output_edge_info(
+    item_id: int,
+    junction_y: int,
+    junction_x: int,
+    target_y: int,
+    target_x: int,
+    seen: set[tuple[int, int]] | None = None,
+) -> tuple[float, int, int] | None:
+    return _junction_output_edge_info(
+        item_id,
+        junction_y,
+        junction_x,
+        target_y,
+        target_x,
+        seen,
+        enforce_mixed_clog=True,
+    )
 
 
 def source_output_edge_info(
@@ -4842,128 +5000,42 @@ def build_capacity_graph_for_item(item_id: int):
 
     for gate_y, gate_x in all_gate_positions():
         source = node_id(gate_y, gate_x)
-        primary_input = gate_primary_input(item_id, gate_y, gate_x)
-        if primary_input is None:
-            continue
-
-        primary_input_strength = router_input_flow_strength_from_block(block_covering_cell(primary_input[0], primary_input[1]))
-        input_groups = gate_destination_groups(
-            item_id,
-            gate_y,
-            gate_x,
-            primary_input[0],
-            primary_input[1],
-            flow_strength=primary_input_strength,
-        )
-        if not input_groups:
-            continue
-
-        remaining_capacity = gate_incoming_capacity(item_id, gate_y, gate_x)
-        output_strength_penalty = gate_output_strength_penalty(item_id, gate_y, gate_x)
-
-        for group in input_groups:
-            if remaining_capacity <= 1e-12:
-                break
-
-            target_capacities, blocking_group = gate_group_target_capacities(
-                item_id,
-                gate_y,
-                gate_x,
-                primary_input[0],
-                primary_input[1],
-                group,
-                None,
-                flow_strength=primary_input_strength,
-            )
-            if blocking_group:
-                break
-
-            capacities_by_target: dict[tuple[int, int], tuple[float, int, int]] = {}
-            for target_y, target_x in group:
-                target_available_capacity = target_capacities.get((target_y, target_x), 0.0)
-                if target_available_capacity <= 1e-12:
-                    continue
-                target_block = block_covering_cell(target_y, target_x)
-                if target_block is not None and is_cloggable_transport_block_id(target_block.block_ID):
-                    target_capacity = block_item_input_capacity(target_block, item_id)
-                    if mixed_transport_input_clogs_transport(item_id, target_y, target_x, target_capacity, gate_y, gate_x):
-                        continue
-
-                edge = get_best_destination_entry(items_in[item_id][target_y][target_x], gate_y, gate_x)
-                if edge is None:
-                    continue
-
-                _edge_flow, rotation, strength = edge
-                capacities_by_target[(target_y, target_x)] = (
-                    target_available_capacity,
-                    rotation,
-                    max(strength - 1 - output_strength_penalty, 0),
-                )
-
-            group_capacity = gate_group_effective_capacity(
-                item_id,
-                gate_y,
-                gate_x,
-                {
-                    target: target_capacity
-                    for target, (target_capacity, _rotation, _strength) in capacities_by_target.items()
-                },
-            )
-
-            deliverable_capacity = min(group_capacity, remaining_capacity)
-            if deliverable_capacity <= 1e-12:
+        for target_y, target_x in (
+            (gate_y, gate_x - 1),
+            (gate_y - 1, gate_x),
+            (gate_y, gate_x + 1),
+            (gate_y + 1, gate_x),
+        ):
+            if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
                 continue
 
-            if len(capacities_by_target) == 1:
-                (target_y, target_x), (target_capacity, rotation, strength) = next(iter(capacities_by_target.items()))
-                target_block = block_covering_cell(target_y, target_x)
-                if target_block is not None and target_block.block_ID == BLOCK_ID_junction:
-                    target_node = junction_lane_node(target_y, target_x, 1 if target_y != gate_y else 0)
-                    display_edge = (source, node_id(target_y, target_x))
-                else:
-                    target_node = node_id(target_y, target_x)
-                    display_edge = None
-                add_capacity_edge(
-                    source,
-                    target_node,
-                    min(target_capacity, deliverable_capacity),
-                    rotation,
-                    strength,
-                    display_edge,
-                )
-            else:
-                allocated_by_target = distribute_gate_group_capacity(
-                    deliverable_capacity,
-                    {
-                        target: target_capacity
-                        for target, (target_capacity, _rotation, _strength) in capacities_by_target.items()
-                    },
-                )
-                group_node = next_virtual_node
-                next_virtual_node += 1
-                for target_y, target_x in sorted(capacities_by_target):
-                    target_capacity, rotation, strength = capacities_by_target[(target_y, target_x)]
-                    allocated_capacity = allocated_by_target.get((target_y, target_x), 0.0)
-                    if allocated_capacity <= 1e-12:
-                        continue
-                    target_block = block_covering_cell(target_y, target_x)
-                    if target_block is not None and target_block.block_ID == BLOCK_ID_junction:
-                        destination = junction_lane_node(target_y, target_x, 1 if target_y != gate_y else 0)
-                        display_edge = (source, node_id(target_y, target_x))
-                    else:
-                        destination = node_id(target_y, target_x)
-                        display_edge = (source, destination)
-                    add_capacity_edge(
-                        group_node,
-                        destination,
-                        min(target_capacity, allocated_capacity),
-                        rotation,
-                        strength,
-                        display_edge,
-                    )
-                capacity[source][group_node] += deliverable_capacity
+            target_block = block_covering_cell(target_y, target_x)
+            if target_block is None:
+                continue
 
-            remaining_capacity -= deliverable_capacity
+            output_edge = source_output_edge_info(item_id, gate_y, gate_x, target_y, target_x)
+            if output_edge is None:
+                continue
+
+            output_capacity, output_rotation, output_strength = output_edge
+            if output_capacity <= 1e-12:
+                continue
+
+            if target_block.block_ID == BLOCK_ID_junction:
+                target_node = junction_lane_node(target_y, target_x, 1 if target_y != gate_y else 0)
+                display_edge = (source, node_id(target_y, target_x))
+            else:
+                target_node = node_id(target_y, target_x)
+                display_edge = None
+
+            add_capacity_edge(
+                source,
+                target_node,
+                output_capacity,
+                output_rotation,
+                output_strength,
+                display_edge,
+            )
 
     for sorter_y, sorter_x in all_sorter_positions():
         sorter_source = node_id(sorter_y, sorter_x)
