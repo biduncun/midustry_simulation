@@ -71,7 +71,8 @@ routing_query_cache: dict[tuple[object, ...], object] = {}
 source_output_edge_info_in_progress: set[tuple[int, int, int, int, int, object]] = set()
 sorter_has_valid_output_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 gate_has_valid_output_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
-gate_output_strength_penalty_in_progress: set[tuple[int, int, int, object]] = set()
+gate_primary_input_in_progress: set[tuple[int, int, int]] = set()
+gate_output_strength_penalty_in_progress: set[tuple[int, int, int]] = set()
 gate_routable_output_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 conveyor_routable_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, object]] = set()
 gate_target_available_capacity_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
@@ -569,6 +570,7 @@ def clear_runtime_caches() -> None:
     global source_output_edge_info_in_progress
     global sorter_has_valid_output_in_progress
     global gate_has_valid_output_in_progress
+    global gate_primary_input_in_progress
     global gate_output_strength_penalty_in_progress
     global gate_routable_output_capacity_from_input_in_progress
     global conveyor_routable_capacity_from_input_in_progress
@@ -586,6 +588,7 @@ def clear_runtime_caches() -> None:
     source_output_edge_info_in_progress = set()
     sorter_has_valid_output_in_progress = set()
     gate_has_valid_output_in_progress = set()
+    gate_primary_input_in_progress = set()
     gate_output_strength_penalty_in_progress = set()
     gate_routable_output_capacity_from_input_in_progress = set()
     conveyor_routable_capacity_from_input_in_progress = set()
@@ -1995,6 +1998,8 @@ def sorter_target_edge_info(
     cached_edge = routing_cache_lookup(cache_name, item_id, sorter_y, sorter_x, target_y, target_x, flow_strength, seen=seen)
     if cached_edge is not ROUTING_CACHE_MISS:
         return cached_edge
+    if flow_strength <= 0:
+        return routing_cache_store(None, cache_name, item_id, sorter_y, sorter_x, target_y, target_x, flow_strength, seen=seen)
 
     if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
         return routing_cache_store(None, cache_name, item_id, sorter_y, sorter_x, target_y, target_x, flow_strength, seen=seen)
@@ -2368,6 +2373,8 @@ def gate_target_edge_info(
     cached_edge = routing_cache_lookup(cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
     if cached_edge is not ROUTING_CACHE_MISS:
         return cached_edge
+    if flow_strength <= 0:
+        return routing_cache_store(None, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
 
     if not (0 <= target_y < GRID_H and 0 <= target_x < GRID_W):
         return routing_cache_store(None, cache_name, item_id, gate_y, gate_x, target_y, target_x, flow_strength, seen=seen)
@@ -2459,7 +2466,7 @@ def gate_has_valid_output(
     if seen is None:
         seen = set()
 
-    if flow_strength < 0:
+    if flow_strength <= 0:
         return routing_cache_store(False, cache_name, item_id, gate_y, gate_x, incoming_y, incoming_x, flow_strength, seen=seen)
 
     state = (item_id, gate_y, gate_x, incoming_y, incoming_x, flow_strength, routing_seen_key(seen))
@@ -3036,63 +3043,73 @@ def gate_primary_input(
     if seen is None:
         seen = set()
 
-    gate = (gate_y, gate_x)
-    if gate in seen:
+    state = (item_id, gate_y, gate_x)
+    if state in gate_primary_input_in_progress:
         return routing_cache_store(None, cache_name, item_id, gate_y, gate_x, seen=seen)
+    gate_primary_input_in_progress.add(state)
 
-    next_seen = set(seen)
-    next_seen.add(gate)
+    try:
+        gate = (gate_y, gate_x)
+        if gate in seen:
+            return routing_cache_store(None, cache_name, item_id, gate_y, gate_x, seen=seen)
+        if router_chain_depth(seen) >= 2:
+            return routing_cache_store(None, cache_name, item_id, gate_y, gate_x, seen=seen)
 
-    best_source: tuple[int, int] | None = None
-    best_score = (-1, -1.0)
+        next_seen = set(seen)
+        next_seen.add(gate)
 
-    for incoming_y, incoming_x in items_in[item_id][gate_y][gate_x].destinations:
-        source_block = block_covering_cell(incoming_y, incoming_x)
-        if source_block is None:
-            continue
+        best_source: tuple[int, int] | None = None
+        best_score = (-1, -1.0)
 
-        source_seen = next_seen if is_gate_block_id(source_block.block_ID) else seen
-        candidate_priority = -1
-        candidate_flow = gate_source_output_capacity_to_target(
-            item_id,
-            incoming_y,
-            incoming_x,
-            gate_y,
-            gate_x,
-            source_seen,
-        )
-        if candidate_flow <= 1e-12 and is_gate_block_id(source_block.block_ID):
-            if gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, source_seen) and gate_accepts_input_from(
+        for incoming_y, incoming_x in items_in[item_id][gate_y][gate_x].destinations:
+            source_block = block_covering_cell(incoming_y, incoming_x)
+            if source_block is None:
+                continue
+
+            source_seen = next_seen if is_gate_block_id(source_block.block_ID) else seen
+            candidate_priority = -1
+            candidate_flow = gate_source_output_capacity_to_target(
                 item_id,
-                gate_y,
-                gate_x,
                 incoming_y,
                 incoming_x,
+                gate_y,
+                gate_x,
                 source_seen,
-            ):
-                candidate_flow = gate_incoming_capacity(item_id, incoming_y, incoming_x, source_seen)
-        if candidate_flow <= 1e-12:
-            continue
+            )
+            if candidate_flow <= 1e-12 and is_gate_block_id(source_block.block_ID):
+                if gate_routes_to_target(item_id, incoming_y, incoming_x, gate_y, gate_x, source_seen) and gate_accepts_input_from(
+                    item_id,
+                    gate_y,
+                    gate_x,
+                    incoming_y,
+                    incoming_x,
+                    source_seen,
+                ):
+                    candidate_flow = gate_incoming_capacity(item_id, incoming_y, incoming_x, source_seen)
+            if candidate_flow <= 1e-12:
+                continue
 
-        if is_conveyor_block_id(source_block.block_ID):
-            candidate_priority = 2
-        elif source_block.block_ID == BLOCK_ID_junction:
-            candidate_priority = 2
-        elif is_sorter_block_id(source_block.block_ID):
-            candidate_priority = 2
-        elif is_gate_block_id(source_block.block_ID):
-            candidate_priority = 1
-        elif source_block.is_factory:
-            candidate_priority = 3
-        else:
-            candidate_priority = 3
+            if is_conveyor_block_id(source_block.block_ID):
+                candidate_priority = 2
+            elif source_block.block_ID == BLOCK_ID_junction:
+                candidate_priority = 2
+            elif is_sorter_block_id(source_block.block_ID):
+                candidate_priority = 2
+            elif is_gate_block_id(source_block.block_ID):
+                candidate_priority = 1
+            elif source_block.is_factory:
+                candidate_priority = 3
+            else:
+                candidate_priority = 3
 
-        candidate_score = (candidate_priority, candidate_flow)
-        if candidate_score > best_score:
-            best_score = candidate_score
-            best_source = (incoming_y, incoming_x)
+            candidate_score = (candidate_priority, candidate_flow)
+            if candidate_score > best_score:
+                best_score = candidate_score
+                best_source = (incoming_y, incoming_x)
 
-    return routing_cache_store(best_source, cache_name, item_id, gate_y, gate_x, seen=seen)
+        return routing_cache_store(best_source, cache_name, item_id, gate_y, gate_x, seen=seen)
+    finally:
+        gate_primary_input_in_progress.discard(state)
 
 
 def gate_output_strength_penalty(
@@ -3109,11 +3126,12 @@ def gate_output_strength_penalty(
     if seen is None:
         seen = set()
 
-    state = (item_id, gate_y, gate_x, routing_seen_key(seen))
+    state = (item_id, gate_y, gate_x)
     if state in gate_output_strength_penalty_in_progress:
-        # A repeated strength probe means this branch depends on another router
-        # finishing first. Charge the router penalty and let the capacity walk unwind.
-        return 1
+        # A repeated strength probe means this branch only routes through other
+        # unresolved routers. Exhaust the remaining router strength so the walk
+        # stops instead of recurring through the same gate cycle indefinitely.
+        return 2
 
     gate_output_strength_penalty_in_progress.add(state)
     try:
@@ -3136,6 +3154,19 @@ def router_input_flow_strength_from_block(source_block: Block | None) -> int:
     if source_block is not None and (is_gate_block_id(source_block.block_ID) or is_sorter_block_id(source_block.block_ID)):
         return 1
     return 2
+
+
+def router_chain_depth(seen: set[tuple[int, int]] | None) -> int:
+    """Count how many routers are already in the current routing ancestry."""
+    if not seen:
+        return 0
+
+    depth = 0
+    for y, x in seen:
+        block = block_covering_cell(y, x)
+        if block is not None and (is_gate_block_id(block.block_ID) or is_sorter_block_id(block.block_ID)):
+            depth += 1
+    return depth
 
 
 def gate_routable_output_capacity_from_input(
