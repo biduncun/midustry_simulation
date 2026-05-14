@@ -79,8 +79,7 @@ BLOCK_ID_TO_OBS_CHANNEL_INDEX = {
 }
 ROTATION_CHANNEL_COUNT = len(ACTION_TO_ROTATION)
 ROTATION_TO_CHANNEL_INDEX = {
-    rotation: channel_index
-    for channel_index, rotation in enumerate(ACTION_TO_ROTATION)
+    rotation: channel_index for channel_index, rotation in enumerate(ACTION_TO_ROTATION)
 }
 SORTER_CONFIG_CHANNEL_COUNT = CONFIG_ACTION_COUNT
 LEGality_FEATURE_CHANNELS = 5
@@ -144,7 +143,9 @@ def in_bounds(y: int, x: int) -> bool:
     return 0 <= y < GRID_H and 0 <= x < GRID_W
 
 
-def build_observation_block(block_id: int, rotation: int, config: int, position: tuple[int, int]) -> sc.Block:
+def build_observation_block(
+    block_id: int, rotation: int, config: int, position: tuple[int, int]
+) -> sc.Block:
     block = sc.Block()
     block.block_ID = int(block_id)
     block.rotation = int(rotation)
@@ -196,12 +197,24 @@ def build_valid_placement_mask(
 
 
 def build_legality_feature_maps(occupied_cells: set[tuple[int, int]]) -> np.ndarray:
-    feature_maps = np.zeros((GRID_H, GRID_W, LEGality_FEATURE_CHANNELS), dtype=np.float32)
-    feature_maps[:, :, 0] = build_valid_placement_mask(occupied_cells, sc.BLOCK_ID_graph_press)
-    feature_maps[:, :, 1] = build_valid_placement_mask(occupied_cells, sc.BLOCK_ID_conveyor)
-    feature_maps[:, :, 2] = build_valid_placement_mask(occupied_cells, sc.BLOCK_ID_bridge_conveyor)
-    feature_maps[:, :, 3] = build_valid_placement_mask(occupied_cells, sc.BLOCK_ID_sorter)
-    feature_maps[:, :, 4] = build_valid_placement_mask(occupied_cells, sc.BLOCK_ID_overflow_gate)
+    feature_maps = np.zeros(
+        (GRID_H, GRID_W, LEGality_FEATURE_CHANNELS), dtype=np.float32
+    )
+    feature_maps[:, :, 0] = build_valid_placement_mask(
+        occupied_cells, sc.BLOCK_ID_graph_press
+    )
+    feature_maps[:, :, 1] = build_valid_placement_mask(
+        occupied_cells, sc.BLOCK_ID_conveyor
+    )
+    feature_maps[:, :, 2] = build_valid_placement_mask(
+        occupied_cells, sc.BLOCK_ID_bridge_conveyor
+    )
+    feature_maps[:, :, 3] = build_valid_placement_mask(
+        occupied_cells, sc.BLOCK_ID_sorter
+    )
+    feature_maps[:, :, 4] = build_valid_placement_mask(
+        occupied_cells, sc.BLOCK_ID_overflow_gate
+    )
     return feature_maps
 
 
@@ -223,8 +236,14 @@ def build_press_prior_map(
             if any((cell_y, cell_x) in occupied_cells for cell_y, cell_x in footprint):
                 continue
 
-            source_distance = min(abs(source[0] - cell_y) + abs(source[1] - cell_x) for cell_y, cell_x in footprint)
-            sink_distance = min(abs(sink[0] - cell_y) + abs(sink[1] - cell_x) for cell_y, cell_x in footprint)
+            source_distance = min(
+                abs(source[0] - cell_y) + abs(source[1] - cell_x)
+                for cell_y, cell_x in footprint
+            )
+            sink_distance = min(
+                abs(sink[0] - cell_y) + abs(sink[1] - cell_x)
+                for cell_y, cell_x in footprint
+            )
             score = 1.0 / (1.0 + source_distance + sink_distance)
             prior[y, x] = score
             best_score = max(best_score, score)
@@ -305,7 +324,10 @@ def project_capacity_graph(item_id: int) -> tuple[list[set[int]], list[set[int]]
                 (source_node, destination_node),
                 (source_node, destination_node),
             )
-            if not (0 <= display_source < real_node_count and 0 <= display_destination < real_node_count):
+            if not (
+                0 <= display_source < real_node_count
+                and 0 <= display_destination < real_node_count
+            ):
                 continue
             if display_source == display_destination:
                 continue
@@ -316,7 +338,9 @@ def project_capacity_graph(item_id: int) -> tuple[list[set[int]], list[set[int]]
 
 
 def reachable_nodes(start_nodes: list[int], adjacency: list[set[int]]) -> set[int]:
-    queue = deque(start_node for start_node in start_nodes if 0 <= start_node < len(adjacency))
+    queue = deque(
+        start_node for start_node in start_nodes if 0 <= start_node < len(adjacency)
+    )
     visited = set(queue)
     while queue:
         node = queue.popleft()
@@ -347,8 +371,12 @@ def build_graph_feature_maps(
     sink: tuple[int, int] | None,
     valid_press_mask: np.ndarray | None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    connection_features = np.zeros((GRID_H, GRID_W, CONNECTION_FEATURE_CHANNELS), dtype=np.float32)
-    factory_path_features = np.zeros((GRID_H, GRID_W, FACTORY_PATH_FEATURE_CHANNELS), dtype=np.float32)
+    connection_features = np.zeros(
+        (GRID_H, GRID_W, CONNECTION_FEATURE_CHANNELS), dtype=np.float32
+    )
+    factory_path_features = np.zeros(
+        (GRID_H, GRID_W, FACTORY_PATH_FEATURE_CHANNELS), dtype=np.float32
+    )
     if source is None or sink is None:
         return connection_features, factory_path_features
 
@@ -361,10 +389,18 @@ def build_graph_feature_maps(
 
     for node in range(GRID_H * GRID_W):
         y, x = divmod(node, GRID_W)
-        connection_features[y, x, 0] = min(len(coal_adjacency[node]) / CONNECTION_DEGREE_SCALE, 1.0)
-        connection_features[y, x, 1] = min(len(coal_reverse[node]) / CONNECTION_DEGREE_SCALE, 1.0)
-        connection_features[y, x, 2] = min(len(graphite_adjacency[node]) / CONNECTION_DEGREE_SCALE, 1.0)
-        connection_features[y, x, 3] = min(len(graphite_reverse[node]) / CONNECTION_DEGREE_SCALE, 1.0)
+        connection_features[y, x, 0] = min(
+            len(coal_adjacency[node]) / CONNECTION_DEGREE_SCALE, 1.0
+        )
+        connection_features[y, x, 1] = min(
+            len(coal_reverse[node]) / CONNECTION_DEGREE_SCALE, 1.0
+        )
+        connection_features[y, x, 2] = min(
+            len(graphite_adjacency[node]) / CONNECTION_DEGREE_SCALE, 1.0
+        )
+        connection_features[y, x, 3] = min(
+            len(graphite_reverse[node]) / CONNECTION_DEGREE_SCALE, 1.0
+        )
         connection_features[y, x, 4] = 1.0 if node in source_reachable else 0.0
         connection_features[y, x, 5] = 1.0 if node in sink_reverse_reachable else 0.0
 
@@ -378,7 +414,9 @@ def build_graph_feature_maps(
 
     for y in range(GRID_H):
         for x in range(GRID_W):
-            if (y, x) not in placed_press_anchors and (valid_press_mask is None or valid_press_mask[y, x] <= 0.0):
+            if (y, x) not in placed_press_anchors and (
+                valid_press_mask is None or valid_press_mask[y, x] <= 0.0
+            ):
                 continue
 
             footprint_nodes = press_footprint_nodes(y, x)
@@ -386,7 +424,9 @@ def build_graph_feature_maps(
                 continue
 
             input_reachable = any(node in source_reachable for node in footprint_nodes)
-            output_reachable = any(node in sink_reverse_reachable for node in footprint_nodes)
+            output_reachable = any(
+                node in sink_reverse_reachable for node in footprint_nodes
+            )
             if input_reachable:
                 factory_path_features[y, x, 0] = 1.0
                 press_input_targets.update(footprint_nodes)
@@ -401,7 +441,9 @@ def build_graph_feature_maps(
             factory_path_features[y, x, 2] = 1.0
 
     if press_output_sources:
-        forward_from_press = reachable_nodes(sorted(press_output_sources), graphite_adjacency)
+        forward_from_press = reachable_nodes(
+            sorted(press_output_sources), graphite_adjacency
+        )
         for node in sink_reverse_reachable & forward_from_press:
             y, x = divmod(node, GRID_W)
             factory_path_features[y, x, 3] = 1.0
@@ -462,20 +504,40 @@ def encode_block_grid(
                 if rotation_channel_index is not None:
                     obs[y, x, ROTATION_CHANNEL_OFFSET + rotation_channel_index] = 1.0
                 if block.block_ID == sc.BLOCK_ID_bridge_conveyor:
-                    obs[y, x, BRIDGE_RANGE_CHANNEL_INDEX] = float(np.clip(block.config / 4.0, 0.0, 1.0))
+                    obs[y, x, BRIDGE_RANGE_CHANNEL_INDEX] = float(
+                        np.clip(block.config / 4.0, 0.0, 1.0)
+                    )
                 if block.config != 0:
                     obs[y, x, HAS_NONZERO_CONFIG_CHANNEL_INDEX] = 1.0
-                if block.block_ID in (sc.BLOCK_ID_sorter, sc.BLOCK_ID_inverted_sorter) and 0 <= block.config < SORTER_CONFIG_CHANNEL_COUNT:
+                if (
+                    block.block_ID in (sc.BLOCK_ID_sorter, sc.BLOCK_ID_inverted_sorter)
+                    and 0 <= block.config < SORTER_CONFIG_CHANNEL_COUNT
+                ):
                     obs[y, x, SORTER_CONFIG_CHANNEL_OFFSET + block.config] = 1.0
     if legality_feature_maps is not None:
-        obs[:, :, LEGALITY_CHANNEL_OFFSET : LEGALITY_CHANNEL_OFFSET + LEGality_FEATURE_CHANNELS] = legality_feature_maps
+        obs[
+            :,
+            :,
+            LEGALITY_CHANNEL_OFFSET : LEGALITY_CHANNEL_OFFSET
+            + LEGality_FEATURE_CHANNELS,
+        ] = legality_feature_maps
     if press_prior_map is not None:
         obs[:, :, PRESS_PRIOR_CHANNEL_INDEX] = press_prior_map
     obs[:, :, STEP_FRACTION_CHANNEL_INDEX] = float(np.clip(step_fraction, 0.0, 1.0))
     if connection_feature_maps is not None:
-        obs[:, :, CONNECTION_CHANNEL_OFFSET : CONNECTION_CHANNEL_OFFSET + CONNECTION_FEATURE_CHANNELS] = connection_feature_maps
+        obs[
+            :,
+            :,
+            CONNECTION_CHANNEL_OFFSET : CONNECTION_CHANNEL_OFFSET
+            + CONNECTION_FEATURE_CHANNELS,
+        ] = connection_feature_maps
     if factory_path_feature_maps is not None:
-        obs[:, :, FACTORY_PATH_CHANNEL_OFFSET : FACTORY_PATH_CHANNEL_OFFSET + FACTORY_PATH_FEATURE_CHANNELS] = factory_path_feature_maps
+        obs[
+            :,
+            :,
+            FACTORY_PATH_CHANNEL_OFFSET : FACTORY_PATH_CHANNEL_OFFSET
+            + FACTORY_PATH_FEATURE_CHANNELS,
+        ] = factory_path_feature_maps
     return obs
 
 
@@ -532,7 +594,8 @@ class BlockGridSchematicEnv(gym.Env):
             sink_candidates = [
                 cell
                 for cell in cells
-                if cell != source and 3 <= abs(cell[0] - source[0]) + abs(cell[1] - source[1]) <= 8
+                if cell != source
+                and 3 <= abs(cell[0] - source[0]) + abs(cell[1] - source[1]) <= 8
             ]
             if sink_candidates:
                 sink = sink_candidates[self.rng.randrange(len(sink_candidates))]
@@ -564,18 +627,24 @@ class BlockGridSchematicEnv(gym.Env):
 
         signature = layout_feature_signature(self.placements, self.source, self.sink)
         if signature != self._connection_feature_signature:
-            valid_press_mask = build_valid_placement_mask(self.occupied_cells, sc.BLOCK_ID_graph_press)
-            self.connection_feature_maps, self.factory_path_feature_maps = build_graph_feature_maps(
-                self.placements,
-                self.source,
-                self.sink,
-                valid_press_mask,
+            valid_press_mask = build_valid_placement_mask(
+                self.occupied_cells, sc.BLOCK_ID_graph_press
+            )
+            self.connection_feature_maps, self.factory_path_feature_maps = (
+                build_graph_feature_maps(
+                    self.placements,
+                    self.source,
+                    self.sink,
+                    valid_press_mask,
+                )
             )
             self._connection_feature_signature = signature
 
     def _observation(self) -> np.ndarray:
         legality_feature_maps = build_legality_feature_maps(self.occupied_cells)
-        press_prior_map = build_press_prior_map(self.source, self.sink, self.occupied_cells)
+        press_prior_map = build_press_prior_map(
+            self.source, self.sink, self.occupied_cells
+        )
         return encode_block_grid(
             self.block_grid,
             legality_feature_maps=legality_feature_maps,
@@ -589,7 +658,9 @@ class BlockGridSchematicEnv(gym.Env):
         footprint = block_footprint_cells(block_id, y, x)
         if any(not in_bounds(cell_y, cell_x) for cell_y, cell_x in footprint):
             return False
-        return not any((cell_y, cell_x) in self.occupied_cells for cell_y, cell_x in footprint)
+        return not any(
+            (cell_y, cell_x) in self.occupied_cells for cell_y, cell_x in footprint
+        )
 
     def _build_layout(self) -> None:
         rebuild_partial_connection_maps(self.placements, self.source, self.sink)
@@ -615,14 +686,22 @@ class BlockGridSchematicEnv(gym.Env):
 
         for item_grid in flow:
             for source_y, source_x, edge in sc.iter_non_empty_edges(item_grid):
-                for target_y, target_x, amount, _rotation, _strength in sc.iter_edge_flows(edge):
+                for (
+                    target_y,
+                    target_x,
+                    amount,
+                    _rotation,
+                    _strength,
+                ) in sc.iter_edge_flows(edge):
                     if float(amount) <= 0.0:
                         continue
                     flow_cells.add((source_y, source_x))
                     flow_cells.add((target_y, target_x))
 
         for _source_y, _source_x, edge in sc.iter_non_empty_edges(flow[TARGET_ITEM_ID]):
-            for target_y, target_x, amount, _rotation, _strength in sc.iter_edge_flows(edge):
+            for target_y, target_x, amount, _rotation, _strength in sc.iter_edge_flows(
+                edge
+            ):
                 if (target_y, target_x) == self.sink:
                     graphite_to_sink += float(amount)
 
@@ -662,7 +741,9 @@ class BlockGridSchematicEnv(gym.Env):
         return self._observation(), {}
 
     def step(self, action):
-        x_action, y_action, block_action, config_action, rotation_action = [int(value) for value in action]
+        x_action, y_action, block_action, config_action, rotation_action = [
+            int(value) for value in action
+        ]
         block_id = PLACEABLE_BLOCK_IDS[block_action]
         rotation = ACTION_TO_ROTATION[rotation_action]
         config = normalize_config(block_id, config_action)
@@ -671,8 +752,14 @@ class BlockGridSchematicEnv(gym.Env):
             for placed_block_id, _rotation, _config in self.placements.values()
             if placed_block_id == sc.BLOCK_ID_graph_press
         )
-        press_prior_map = build_press_prior_map(self.source, self.sink, self.occupied_cells)
-        press_prior_value = float(press_prior_map[y_action, x_action]) if in_bounds(y_action, x_action) else 0.0
+        press_prior_map = build_press_prior_map(
+            self.source, self.sink, self.occupied_cells
+        )
+        press_prior_value = (
+            float(press_prior_map[y_action, x_action])
+            if in_bounds(y_action, x_action)
+            else 0.0
+        )
 
         valid_placement = self._is_valid_placement(block_id, y_action, x_action)
         shaping_reward = placement_shaping_reward(
@@ -684,7 +771,9 @@ class BlockGridSchematicEnv(gym.Env):
         )
         if valid_placement:
             self.placements[(y_action, x_action)] = (block_id, rotation, config)
-            self.occupied_cells.update(block_footprint_cells(block_id, y_action, x_action))
+            self.occupied_cells.update(
+                block_footprint_cells(block_id, y_action, x_action)
+            )
 
         self.current_step += 1
         terminated = self.current_step >= self.max_steps
@@ -747,7 +836,9 @@ class SAGEConvSimple(nn.Module):
 
 
 class BlockGridGraphSAGEExtractor(BaseFeaturesExtractor):
-    def __init__(self, observation_space, features_dim: int = 256, hidden_dim: int = 128):
+    def __init__(
+        self, observation_space, features_dim: int = 256, hidden_dim: int = 128
+    ):
         super().__init__(observation_space, features_dim)
         height, width, channels = observation_space.shape
         self.height = height
@@ -801,7 +892,9 @@ class BlockGridGraphSAGEExtractor(BaseFeaturesExtractor):
 
 
 class BlockGridCNNExtractor(BaseFeaturesExtractor):
-    def __init__(self, observation_space, features_dim: int = 256, hidden_dim: int = 128):
+    def __init__(
+        self, observation_space, features_dim: int = 256, hidden_dim: int = 128
+    ):
         super().__init__(observation_space, features_dim)
         in_channels = observation_space.shape[2]
         self.cnn = nn.Sequential(
@@ -827,7 +920,9 @@ class BlockGridCNNExtractor(BaseFeaturesExtractor):
 
 def make_env(seed: int, shaping_reward_scale: float = 1.0):
     def _init():
-        return Monitor(BlockGridSchematicEnv(seed=seed, shaping_reward_scale=shaping_reward_scale))
+        return Monitor(
+            BlockGridSchematicEnv(seed=seed, shaping_reward_scale=shaping_reward_scale)
+        )
 
     return _init
 

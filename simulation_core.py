@@ -76,6 +76,8 @@ gate_output_strength_penalty_in_progress: set[tuple[int, int, int]] = set()
 gate_routable_output_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
 conveyor_routable_capacity_from_input_in_progress: set[tuple[int, int, int, int, int, object]] = set()
 gate_target_available_capacity_in_progress: set[tuple[int, int, int, int, int, int, object]] = set()
+active_incoming_item_ids_cache: dict[tuple[int, int], tuple[int, ...]] = {}
+active_outgoing_item_ids_cache: dict[tuple[int, int], tuple[int, ...]] = {}
 reachability_build_depth = 0
 last_actual_flow_layout_signature: tuple[object, ...] | None = None
 last_actual_flow_result = None
@@ -575,6 +577,8 @@ def clear_runtime_caches() -> None:
     global gate_routable_output_capacity_from_input_in_progress
     global conveyor_routable_capacity_from_input_in_progress
     global gate_target_available_capacity_in_progress
+    global active_incoming_item_ids_cache
+    global active_outgoing_item_ids_cache
     global reachability_build_depth
     global last_actual_flow_layout_signature, last_actual_flow_result
     global last_actual_flow_factory_input_capacities
@@ -593,6 +597,8 @@ def clear_runtime_caches() -> None:
     gate_routable_output_capacity_from_input_in_progress = set()
     conveyor_routable_capacity_from_input_in_progress = set()
     gate_target_available_capacity_in_progress = set()
+    active_incoming_item_ids_cache = {}
+    active_outgoing_item_ids_cache = {}
     reachability_build_depth = 0
     last_actual_flow_layout_signature = None
     last_actual_flow_result = None
@@ -2327,7 +2333,6 @@ def sorter_output_edge_info(
 
     if allocated_target_capacity <= 1e-12 or output_strength < 0:
         return routing_cache_store(None, cache_name, item_id, sorter_y, sorter_x, target_y, target_x, seen=seen)
-
     return routing_cache_store(
         (min(allocated_target_capacity, target_capacity), target_rotation, output_strength),
         cache_name,
@@ -3167,6 +3172,36 @@ def router_chain_depth(seen: set[tuple[int, int]] | None) -> int:
         if block is not None and (is_gate_block_id(block.block_ID) or is_sorter_block_id(block.block_ID)):
             depth += 1
     return depth
+
+
+def active_incoming_item_ids(y: int, x: int) -> tuple[int, ...]:
+    cache_key = (y, x)
+    cached_item_ids = active_incoming_item_ids_cache.get(cache_key)
+    if cached_item_ids is not None:
+        return cached_item_ids
+
+    item_ids = tuple(
+        item_id
+        for item_id in range(1, len(items_in))
+        if items_in[item_id][y][x].destinations
+    )
+    active_incoming_item_ids_cache[cache_key] = item_ids
+    return item_ids
+
+
+def active_outgoing_item_ids(y: int, x: int) -> tuple[int, ...]:
+    cache_key = (y, x)
+    cached_item_ids = active_outgoing_item_ids_cache.get(cache_key)
+    if cached_item_ids is not None:
+        return cached_item_ids
+
+    item_ids = tuple(
+        item_id
+        for item_id in range(1, len(items_out))
+        if items_out[item_id][y][x].destinations
+    )
+    active_outgoing_item_ids_cache[cache_key] = item_ids
+    return item_ids
 
 
 def gate_routable_output_capacity_from_input(
@@ -4083,7 +4118,7 @@ def mixed_gate_output_clogs_transport(
 
     item_count = 0
     total_incoming = 0.0
-    for item_id in range(1, len(items_in)):
+    for item_id in active_incoming_item_ids(gate_y, gate_x):
         if not gate_routes_to_target(item_id, gate_y, gate_x, target_y, target_x, next_seen):
             continue
 
@@ -4105,10 +4140,6 @@ def junction_mixed_input_clogs(
     seen: set[tuple[int, int]] | None = None,
 ) -> bool:
     cache_name = "junction_mixed_input_clogs"
-    cached_result = routing_cache_lookup(cache_name, junction_y, junction_x, seen=seen)
-    if cached_result is not ROUTING_CACHE_MISS:
-        return bool(cached_result)
-
     if reachability_build_depth > 0:
         return routing_cache_store(False, cache_name, junction_y, junction_x, seen=seen)
     if seen is None:
@@ -4117,6 +4148,10 @@ def junction_mixed_input_clogs(
     junction = (junction_y, junction_x)
     if junction in seen:
         return routing_cache_store(False, cache_name, junction_y, junction_x, seen=seen)
+
+    cached_result = routing_cache_lookup(cache_name, junction_y, junction_x, seen=seen)
+    if cached_result is not ROUTING_CACHE_MISS:
+        return bool(cached_result)
 
     junction_block = block_covering_cell(junction_y, junction_x)
     if junction_block is None or junction_block.block_ID != BLOCK_ID_junction:
@@ -4127,7 +4162,7 @@ def junction_mixed_input_clogs(
     rigid_item_count = 0
     stranded_rigid_input = False
 
-    for other_item_id in range(1, len(items_in)):
+    for other_item_id in active_incoming_item_ids(junction_y, junction_x):
         item_incoming = 0.0
         for source_y, source_x in items_in[other_item_id][junction_y][junction_x].destinations:
             source_block = block_covering_cell(source_y, source_x)
@@ -4171,13 +4206,8 @@ def junction_mixed_input_clogs(
             continue
 
         rigid_item_count += 1
-    return routing_cache_store(
-        rigid_item_count > 1 and stranded_rigid_input,
-        cache_name,
-        junction_y,
-        junction_x,
-        seen=seen,
-    )
+    result = rigid_item_count > 1 and stranded_rigid_input
+    return routing_cache_store(result, cache_name, junction_y, junction_x, seen=seen)
 
 
 def _junction_output_edge_info(
@@ -4230,6 +4260,8 @@ def _junction_output_edge_info(
 
     source_capacity, _source_rotation, _source_strength = source_edge
     if source_capacity <= 1e-12:
+        return None
+    if _source_strength <= 0:
         return None
 
     # A vertical press-facing lane clogs if the press is already emitting a
@@ -4548,6 +4580,8 @@ def item_source_output_capacities(
     for target_y, target_x in sorted(candidate_targets):
         target_block = block_covering_cell(target_y, target_x)
         if target_block is None:
+            continue
+        if target_block.block_ID == BLOCK_ID_item_void:
             continue
         if (
             target_block.block_ID == BLOCK_ID_bridge_conveyor
@@ -5402,9 +5436,26 @@ def normalize_overflow_gate_output_strengths(actual_flow: List[List[List[Out_goi
             for target_y, target_x, flow, rotation, strength in rebuilt_flows:
                 gate_edge.add_flow_destination(target_y, target_x, flow, rotation, strength)
 
-def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dict[int, float], sink_nodes: set[int], item_id: int, actual_flow: List[List[List[Out_going_edge]]]) -> dict[int, float]:
+def run_component_maxflow(
+    capacity,
+    metadata,
+    edge_aliases,
+    source_supplies: dict[int, float],
+    sink_nodes: set[int],
+    item_id: int,
+    actual_flow: List[List[List[Out_going_edge]]],
+    return_residual: bool = False,
+):
     """Solve maxflow independently inside each connected component."""
     delivered_to_sinks: dict[int, float] = defaultdict(float)
+    remaining_capacity = None
+
+    if return_residual:
+        remaining_capacity = defaultdict(lambda: defaultdict(float))
+        for u, edges in capacity.items():
+            for v, edge_flow in edges.items():
+                if edge_flow > 1e-12:
+                    remaining_capacity[u][v] += edge_flow
 
     for component in capacity_components(capacity):
         component_sources = {node: supply for node, supply in source_supplies.items() if supply > 1e-12 and node in component}
@@ -5429,9 +5480,17 @@ def run_component_maxflow(capacity, metadata, edge_aliases, source_supplies: dic
         _, component_residual = edmonds_karp_maxflow(component_capacity, super_source, super_sink)
         write_actual_flow(item_id, component_capacity, component_residual, metadata, edge_aliases, actual_flow)
 
+        if remaining_capacity is not None:
+            for u in component:
+                for v, edge_flow in capacity[u].items():
+                    if v in component and edge_flow > 1e-12:
+                        remaining_capacity[u][v] = component_residual[u][v]
+
         for node in component_sinks:
             delivered_to_sinks[node] += component_capacity[node][super_sink] - component_residual[node][super_sink]
 
+    if remaining_capacity is not None:
+        return delivered_to_sinks, remaining_capacity
     return delivered_to_sinks
 
 
@@ -5520,6 +5579,103 @@ def graphite_void_reachability(capacity, void_nodes: list[int]) -> set[int]:
             queue.append(predecessor)
 
     return reachable_to_void
+
+
+def remaining_source_supplies(
+    capacity,
+    residual,
+    source_supplies: dict[int, float],
+) -> dict[int, float]:
+    remaining_supplies: dict[int, float] = {}
+    for source_node, source_supply in source_supplies.items():
+        delivered_from_source = 0.0
+        for destination_node, edge_capacity in capacity[source_node].items():
+            delivered_from_source += edge_capacity - residual[source_node].get(destination_node, 0.0)
+        remaining_supply = max(0.0, float(source_supply) - delivered_from_source)
+        if remaining_supply > 1e-12:
+            remaining_supplies[source_node] = remaining_supply
+    return remaining_supplies
+
+
+def stranded_terminal_nodes(
+    capacity,
+    real_sink_nodes: set[int],
+    source_nodes: set[int] | None = None,
+) -> set[int]:
+    reachable_to_sink = graphite_void_reachability(capacity, list(real_sink_nodes))
+    excluded_source_nodes = set(source_nodes or ())
+    all_nodes: set[int] = set(capacity.keys())
+    for source_node, destinations in capacity.items():
+        for destination_node, edge_capacity in destinations.items():
+            if edge_capacity > 1e-12:
+                all_nodes.add(destination_node)
+
+    terminal_nodes: set[int] = set()
+    for node in all_nodes:
+        if node >= GRID_H * GRID_W or node in real_sink_nodes or node in reachable_to_sink or node in excluded_source_nodes:
+            continue
+        y, x = pos_from_node_id(node)
+        block = block_covering_cell(y, x)
+        if block is None or block.block_ID == BLOCK_ID_item_void or block.block_ID == BLOCK_ID_item_source or block.is_factory:
+            continue
+
+        has_stranded_successor = False
+        for neighbor, edge_capacity in capacity[node].items():
+            if edge_capacity <= 1e-12 or neighbor == node:
+                continue
+            if neighbor not in reachable_to_sink:
+                has_stranded_successor = True
+                break
+
+        if not has_stranded_successor:
+            terminal_nodes.add(node)
+
+    return terminal_nodes
+
+
+def route_remaining_supply_to_terminals(
+    capacity,
+    metadata,
+    edge_aliases,
+    source_supplies: dict[int, float],
+    real_sink_nodes: set[int],
+    item_id: int,
+    actual_flow: List[List[List[Out_going_edge]]],
+):
+    delivered_to_sinks, residual_capacity = run_component_maxflow(
+        capacity,
+        metadata,
+        edge_aliases,
+        source_supplies,
+        real_sink_nodes,
+        item_id,
+        actual_flow,
+        return_residual=True,
+    )
+    _ = delivered_to_sinks
+    remaining_supplies = remaining_source_supplies(capacity, residual_capacity, source_supplies)
+    if not remaining_supplies:
+        return residual_capacity
+
+    terminal_nodes = stranded_terminal_nodes(
+        residual_capacity,
+        real_sink_nodes,
+        source_nodes=set(remaining_supplies),
+    )
+    if not terminal_nodes:
+        return residual_capacity
+
+    _, terminal_residual_capacity = run_component_maxflow(
+        residual_capacity,
+        metadata,
+        edge_aliases,
+        remaining_supplies,
+        terminal_nodes,
+        item_id,
+        actual_flow,
+        return_residual=True,
+    )
+    return terminal_residual_capacity
 
 
 def press_exit_edges_to_reachable_void(
@@ -6022,17 +6178,16 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                 remaining_coal_supplies[source_node] = remaining_coal_supply
 
         if remaining_coal_supplies:
-            remaining_coal_flow = create_empty_flow_map()
-            run_component_maxflow(
+            remaining_coal_capacity = route_remaining_supply_to_terminals(
                 remaining_coal_capacity,
                 coal_metadata,
                 coal_edge_aliases,
                 remaining_coal_supplies,
                 set(void_nodes),
                 ITEM_ID_coal,
-                remaining_coal_flow,
+                actual_flow,
             )
-            merge_flow_maps(actual_flow, remaining_coal_flow)
+            _ = remaining_coal_capacity
 
     press_exit_edges_by_position: dict[tuple[int, int], list[tuple[int, int]]] = {}
     press_exit_source_nodes: dict[tuple[int, int], List[int]] = {}
@@ -6078,7 +6233,7 @@ def compute_actual_flow() -> List[List[List[Out_going_edge]]]:
                     graphite_sources[source_node] = graphite_sources.get(source_node, 0.0) + share
             else:
                 graphite_sources[press_nodes[0]] = graphite_sources.get(press_nodes[0], 0.0) + produced_graphite
-    run_component_maxflow(
+    route_remaining_supply_to_terminals(
         graphite_capacity,
         graphite_metadata,
         graphite_edge_aliases,

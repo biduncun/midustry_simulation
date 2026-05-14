@@ -1,5 +1,6 @@
 import argparse
 import json
+import time
 from pathlib import Path
 
 import torch
@@ -44,6 +45,7 @@ def parse_args():
     parser.add_argument("--num-maps", type=int, default=1)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default=None)
+    parser.add_argument("--slow", type=int, default=0)
     parser.add_argument(
         "--print-mode",
         choices=("final", "steps", "both"),
@@ -148,6 +150,7 @@ def run_episode(
     env_seed: int,
     deterministic: bool,
     print_mode: str,
+    slow: int,
     max_steps: int,
     map_index: int,
     num_maps: int,
@@ -177,7 +180,7 @@ def run_episode(
         step_count += 1
         last_info = info
 
-        if print_mode in ("steps", "both"):
+        if print_mode in ("steps", "both") or slow == 1:
             print(
                 f"Step {step_count}/{step_budget} "
                 f"action=({format_action(action)}) "
@@ -188,6 +191,8 @@ def run_episode(
                 f"placed_blocks={int(info.get('placed_blocks', 0))}"
             )
             print_board(env)
+            if slow == 1:
+                time.sleep(0.5)
 
     if print_mode in ("final", "both"):
         print(
@@ -238,14 +243,15 @@ def main() -> None:
         env_seed = args.seed + map_index - 1
         exported_test_cases.append(
             run_episode(
-            policy=policy,
-            device=device,
-            env_seed=env_seed,
-            deterministic=args.deterministic,
-            print_mode=args.print_mode,
-            max_steps=args.max_steps,
-            map_index=map_index,
-            num_maps=args.num_maps,
+                policy=policy,
+                device=device,
+                env_seed=env_seed,
+                deterministic=args.deterministic,
+                print_mode=args.print_mode,
+                slow=args.slow,
+                max_steps=args.max_steps,
+                map_index=map_index,
+                num_maps=args.num_maps,
             )
         )
 

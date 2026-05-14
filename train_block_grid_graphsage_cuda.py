@@ -81,8 +81,7 @@ class MultiDiscreteActorCritic(nn.Module):
         self.policy_mlp = self._build_mlp(features_dim, policy_dims)
         self.value_mlp = self._build_mlp(features_dim, value_dims)
         self.action_heads = nn.ModuleList(
-            nn.Linear(policy_dims[-1], action_dim)
-            for action_dim in ACTION_HEAD_SIZES
+            nn.Linear(policy_dims[-1], action_dim) for action_dim in ACTION_HEAD_SIZES
         )
         self.value_head = nn.Linear(value_dims[-1], 1)
 
@@ -196,7 +195,9 @@ class SequentialEnvBatch:
         rewards = np.zeros(self.num_envs, dtype=np.float32)
         dones = np.zeros(self.num_envs, dtype=np.float32)
         for env_index, env in enumerate(self.envs):
-            obs, reward, terminated, truncated, _info = env.step(actions[env_index].tolist())
+            obs, reward, terminated, truncated, _info = env.step(
+                actions[env_index].tolist()
+            )
             done = bool(terminated or truncated)
             rewards[env_index] = float(reward)
             dones[env_index] = 1.0 if done else 0.0
@@ -243,7 +244,9 @@ def _worker_loop(
             rewards = np.zeros(len(envs), dtype=np.float32)
             dones = np.zeros(len(envs), dtype=np.float32)
             for env_index, env in enumerate(envs):
-                obs, reward, terminated, truncated, _info = env.step(actions[env_index].tolist())
+                obs, reward, terminated, truncated, _info = env.step(
+                    actions[env_index].tolist()
+                )
                 done = bool(terminated or truncated)
                 rewards[env_index] = float(reward)
                 dones[env_index] = 1.0 if done else 0.0
@@ -284,7 +287,12 @@ class ParallelEnvBatch:
             env_seeds = [seed + int(env_index) for env_index in split]
             process = self.ctx.Process(
                 target=_worker_loop,
-                args=(child_conn, env_seeds, shaping_reward_scale, worker_torch_threads),
+                args=(
+                    child_conn,
+                    env_seeds,
+                    shaping_reward_scale,
+                    worker_torch_threads,
+                ),
                 daemon=True,
             )
             process.start()
@@ -405,7 +413,9 @@ def collect_rollout(
     num_envs = env_batch.num_envs
     obs_shape = current_obs.shape[1:]
     obs_buffer = np.zeros((rollout_steps, num_envs, *obs_shape), dtype=np.float32)
-    action_buffer = np.zeros((rollout_steps, num_envs, len(ACTION_HEAD_SIZES)), dtype=np.int64)
+    action_buffer = np.zeros(
+        (rollout_steps, num_envs, len(ACTION_HEAD_SIZES)), dtype=np.int64
+    )
     log_prob_buffer = np.zeros((rollout_steps, num_envs), dtype=np.float32)
     reward_buffer = np.zeros((rollout_steps, num_envs), dtype=np.float32)
     done_buffer = np.zeros((rollout_steps, num_envs), dtype=np.float32)
@@ -415,7 +425,9 @@ def collect_rollout(
         obs_buffer[step_index] = current_obs
         obs_tensor = torch.as_tensor(current_obs, dtype=torch.float32, device=device)
         with torch.inference_mode():
-            actions, log_prob, _entropy, value = policy.act(obs_tensor, deterministic=False)
+            actions, log_prob, _entropy, value = policy.act(
+                obs_tensor, deterministic=False
+            )
 
         actions_np = actions.detach().cpu().numpy()
         action_buffer[step_index] = actions_np
@@ -440,9 +452,12 @@ def collect_rollout(
         current_obs = next_obs
 
     with torch.inference_mode():
-        next_value = policy(
-            torch.as_tensor(current_obs, dtype=torch.float32, device=device)
-        )[1].detach().cpu().numpy()
+        next_value = (
+            policy(torch.as_tensor(current_obs, dtype=torch.float32, device=device))[1]
+            .detach()
+            .cpu()
+            .numpy()
+        )
 
     advantage_buffer = np.zeros_like(reward_buffer)
     return_buffer = np.zeros_like(reward_buffer)
@@ -455,10 +470,18 @@ def collect_rollout(
             next_values = value_buffer[step_index + 1]
 
         next_non_terminal = 1.0 - done_buffer[step_index]
-        delta = reward_buffer[step_index] + (gamma * next_values * next_non_terminal) - value_buffer[step_index]
-        next_advantage = delta + (gamma * gae_lambda * next_non_terminal * next_advantage)
+        delta = (
+            reward_buffer[step_index]
+            + (gamma * next_values * next_non_terminal)
+            - value_buffer[step_index]
+        )
+        next_advantage = delta + (
+            gamma * gae_lambda * next_non_terminal * next_advantage
+        )
         advantage_buffer[step_index] = next_advantage
-        return_buffer[step_index] = advantage_buffer[step_index] + value_buffer[step_index]
+        return_buffer[step_index] = (
+            advantage_buffer[step_index] + value_buffer[step_index]
+        )
 
     rollout = {
         "obs": obs_buffer,
@@ -544,11 +567,16 @@ def ppo_update(
             batch_advantages = advantage_tensor[batch_indices]
             batch_old_values = value_tensor[batch_indices]
 
-            new_log_prob, entropy, new_value = policy.evaluate_actions(batch_obs, batch_actions)
+            new_log_prob, entropy, new_value = policy.evaluate_actions(
+                batch_obs, batch_actions
+            )
             log_ratio = new_log_prob - batch_old_log_prob
             ratio = torch.exp(log_ratio)
             unclipped = ratio * batch_advantages
-            clipped = torch.clamp(ratio, 1.0 - clip_range, 1.0 + clip_range) * batch_advantages
+            clipped = (
+                torch.clamp(ratio, 1.0 - clip_range, 1.0 + clip_range)
+                * batch_advantages
+            )
             policy_loss = -torch.min(unclipped, clipped).mean()
 
             value_prediction_clipped = batch_old_values + torch.clamp(
@@ -558,7 +586,9 @@ def ppo_update(
             )
             unclipped_value_loss = (new_value - batch_returns) ** 2
             clipped_value_loss = (value_prediction_clipped - batch_returns) ** 2
-            value_loss = 0.5 * torch.max(unclipped_value_loss, clipped_value_loss).mean()
+            value_loss = (
+                0.5 * torch.max(unclipped_value_loss, clipped_value_loss).mean()
+            )
             entropy_loss = -entropy.mean()
             loss = policy_loss + (vf_coef * value_loss) + (ent_coef * entropy_loss)
 
@@ -604,9 +634,13 @@ def evaluate_policy(
         done = False
         episode_reward = 0.0
         while not done:
-            obs_tensor = torch.as_tensor(obs, dtype=torch.float32, device=device).unsqueeze(0)
+            obs_tensor = torch.as_tensor(
+                obs, dtype=torch.float32, device=device
+            ).unsqueeze(0)
             with torch.inference_mode():
-                actions, _log_prob, _entropy, _value = policy.act(obs_tensor, deterministic=True)
+                actions, _log_prob, _entropy, _value = policy.act(
+                    obs_tensor, deterministic=True
+                )
             obs, reward, terminated, truncated, _info = env.step(
                 actions.squeeze(0).detach().cpu().numpy().tolist()
             )
@@ -719,7 +753,9 @@ def main():
     save_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = save_dir / "ppo_block_grid_graphsage_cuda.pt"
 
-    bootstrap_env = BlockGridSchematicEnv(seed=args.seed, shaping_reward_scale=args.shaping_reward_scale)
+    bootstrap_env = BlockGridSchematicEnv(
+        seed=args.seed, shaping_reward_scale=args.shaping_reward_scale
+    )
     observation_space = bootstrap_env.observation_space
 
     loaded_checkpoint = None
@@ -732,7 +768,9 @@ def main():
         if not resume_checkpoint_path.is_file():
             raise FileNotFoundError(f"Checkpoint not found: {resume_checkpoint_path}")
         loaded_checkpoint = load_checkpoint(resume_checkpoint_path)
-        args.features_dim = int(loaded_checkpoint.get("features_dim", args.features_dim))
+        args.features_dim = int(
+            loaded_checkpoint.get("features_dim", args.features_dim)
+        )
         args.hidden_dim = int(loaded_checkpoint.get("hidden_dim", args.hidden_dim))
 
     policy = build_policy(
@@ -806,8 +844,16 @@ def main():
             value_prediction = rollout["values"].reshape(-1)
             target_returns = rollout["returns"].reshape(-1)
             rollout_reward_mean = float(np.mean(rollout["rewards"]))
-            ep_len_mean = float(np.mean(episode_lengths_window)) if episode_lengths_window else float("nan")
-            ep_rew_mean = float(np.mean(episode_returns_window)) if episode_returns_window else float("nan")
+            ep_len_mean = (
+                float(np.mean(episode_lengths_window))
+                if episode_lengths_window
+                else float("nan")
+            )
+            ep_rew_mean = (
+                float(np.mean(episode_returns_window))
+                if episode_returns_window
+                else float("nan")
+            )
             print(
                 f"update={update_index} "
                 f"fps={int(run_timesteps / elapsed)} "
