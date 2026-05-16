@@ -1,0 +1,1066 @@
+{
+  "test_cases": [
+    {
+      "placements": [
+        {
+          "y": 10,
+          "x": 1,
+          "block_id": 129,
+          "rotation": 0,
+          "config": 6
+        },
+        {
+          "y": 6,
+          "x": 4,
+          "block_id": 130,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 0,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 6,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 1,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 7,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 10,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 2,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 8,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 0,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 4,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 6,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 10,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 4,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 0,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 2,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 5,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 0,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 1,
+          "block_id": 53,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 2,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 3,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 7,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 0,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 1,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 2,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 3,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 5,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 0,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 1,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 4,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 0,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 2,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 5,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 7,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 8,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 0,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 1,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 2,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 3,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 4,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 5,
+          "block_id": 42,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        }
+      ]
+    },
+    {
+      "placements": [
+        {
+          "y": 5,
+          "x": 6,
+          "block_id": 129,
+          "rotation": 0,
+          "config": 6
+        },
+        {
+          "y": 3,
+          "x": 11,
+          "block_id": 130,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 2,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 6,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 7,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 11,
+          "block_id": 50,
+          "rotation": 2,
+          "config": 14
+        },
+        {
+          "y": 1,
+          "x": 0,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 4,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 8,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 10,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 11,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 3,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 5,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 6,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 7,
+          "block_id": 53,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 8,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 9,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 10,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 11,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 3,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 4,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 5,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 6,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 7,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 10,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 6,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 8,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 10,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 11,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 0,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 9,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 2,
+          "block_id": 1,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 4,
+          "block_id": 47,
+          "rotation": 2,
+          "config": 4
+        },
+        {
+          "y": 6,
+          "x": 6,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 10,
+          "block_id": 1,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 1,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 10,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 11,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 7,
+          "block_id": 42,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 9,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 8,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 10,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 10,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 9,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        }
+      ]
+    },
+    {
+      "placements": [
+        {
+          "y": 2,
+          "x": 3,
+          "block_id": 129,
+          "rotation": 0,
+          "config": 6
+        },
+        {
+          "y": 8,
+          "x": 3,
+          "block_id": 130,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 1,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 0,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 1,
+          "x": 3,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 1,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 7,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 2,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 0,
+          "block_id": 53,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 1,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 3,
+          "x": 3,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 0,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 4,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 6,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 8,
+          "block_id": 54,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 4,
+          "x": 10,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 0,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 1,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 5,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 0,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 1,
+          "block_id": 46,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 6,
+          "x": 5,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 1,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 2,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 4,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 5,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 7,
+          "x": 7,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 0,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 2,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 8,
+          "x": 5,
+          "block_id": 54,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 0,
+          "block_id": 46,
+          "rotation": 1,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 2,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 3,
+          "config": 0
+        },
+        {
+          "y": 9,
+          "x": 8,
+          "block_id": 1,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 3,
+          "block_id": 53,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 10,
+          "x": 8,
+          "block_id": 46,
+          "rotation": 2,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 4,
+          "block_id": 54,
+          "rotation": 0,
+          "config": 0
+        },
+        {
+          "y": 11,
+          "x": 5,
+          "block_id": 1,
+          "rotation": 1,
+          "config": 0
+        }
+      ]
+    }
+  ]
+}

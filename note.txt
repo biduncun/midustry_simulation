@@ -1,0 +1,50 @@
+  python run_block_grid_graphsage_cuda_inference.py \
+    --read-dir . \
+    --num-maps 1 \
+    --print-mode steps
+
+  python run_block_grid_graphsage_cuda_inference.py  --read-dir .     --num-maps 1     --print-mode steps --checkpoint-path model_6x6_150M.pt
+
+  python run_block_grid_graphsage_cuda_inference.py \
+    --read-dir . \
+    --num-maps 5 \
+    --print-mode final
+
+  python run_block_grid_graphsage_cuda_inference.py --read-dir .   --num-maps 10     --print-mode final     --max-steps 144   --write-test-json --checkpoint-path model_6x6_150M.pt
+  python run_block_grid_graphsage_cuda_inference.py --read-dir .   --num-maps 10     --print-mode final     --max-steps 144   --checkpoint-path model_6x6_250M.pt --seed 1
+
+  python run_block_grid_graphsage_cuda_inference.py --read-dir .   --num-maps 1     --print-mode steps     --max-steps 144   --checkpoint-path model_6x6_250M.pt --seed 5
+  
+  --write-test-json
+
+
+python run_block_grid_graphsage_cuda_inference.py \
+    --read-dir . \
+    --num-maps 1 \
+    --print-mode final \
+    --write-test-json \
+    --output-path TEST_NN_OUTPUT.json
+
+
+    
+    pc
+    python train_block_grid_graphsage_cuda.py     --device cuda     --num-envs 64     --env-workers -1     --rollout-steps 36     --minibatch-size 512     
+
+    python train_block_grid_graphsage_cuda.py     --device cuda     --num-envs 64     --env-workers -1     --rollout-steps 36     --minibatch-size 512     --save-dir . --continue-training  --save-dir .  --timesteps 6000000
+
+
+    python train_block_grid_graphsage_cuda.py \
+    --continue-training \
+    --save-dir . \
+    --timesteps 6000000 \
+    --device cuda
+
+
+    server side:
+
+    python train_block_grid_graphsage_cuda.py     --device cuda     --num-envs 480   --env-workers -1     --rollout-steps 36     --minibatch-size 4096     --save-dir . --timesteps 20_000_000 --continue-training
+
+    Training with old model for new map size:
+
+    python train_block_grid_graphsage_cuda.py     --device cuda     --num-envs 480   --env-workers -1     --rollout-steps 36     --minibatch-size 4096     --save-dir . --timesteps 20_000_000 --continue-training --load-model model_6x6_250M.pt
+
